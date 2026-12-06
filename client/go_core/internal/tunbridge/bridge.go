@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -249,76 +248,10 @@ func (h *routingHandler) PrepareConnection(
 	return nil, nil
 }
 
-func (h *routingHandler) targetFrom(destination M.Socksaddr) decision.Target {
-	t := decision.Target{}
-	if destination.IsFqdn() {
-		t.Host = destination.Fqdn
-	}
-	if destination.Addr.IsValid() {
-		t.IP = destination.Addr
-		ipStr := destination.Addr.String()
-		// DIRECT pin first (*.ru / 2ip) so DefaultMode=RELAY cannot steal RU CDN IPs.
-		if pinned := dnscache.DirectHostNearIP(ipStr); pinned != "" {
-			t.Host = pinned
-		} else if pinned := dnscache.RelayHostNearIP(ipStr); pinned != "" {
-			t.Host = pinned
-		} else if t.Host == "" {
-			t.Host = dnscache.HostForIP(ipStr)
-		}
-	}
-	return t
-}
-
-// decideDest evaluates routing with DNS pins and anycast-safe host sets.
-func (h *routingHandler) decideDest(destination M.Socksaddr) decision.Decision {
-	if destination.Addr.IsValid() {
-		ipStr := destination.Addr.String()
-		if dh := dnscache.DirectHostNearIP(ipStr); dh != "" {
-			return h.engine.DecideDetailed(decision.Target{
-				Host: dh,
-				IP:   destination.Addr,
-			})
-		}
-		// Any remembered hostname that is *.ru wins over DefaultMode=RELAY.
-		for _, host := range dnscache.HostsForIP(ipStr) {
-			if dnscache.IsRussianDomain(host) {
-				return h.engine.DecideDetailed(decision.Target{
-					Host: host,
-					IP:   destination.Addr,
-				})
-			}
-		}
-	}
-	t := h.targetFrom(destination)
-	dec := h.engine.DecideDetailed(t)
-	if dec.Mode == decision.ModeRelay || dec.Mode == decision.ModeFallback {
-		return dec
-	}
-	// Matched DIRECT rule (*.ru, NetworkMonitor, exclusion) — do not upgrade to RELAY.
-	if dec.Mode == decision.ModeDirect && (dec.Source == "rule" || dec.Source == "exclusion") {
-		return dec
-	}
-	if !destination.Addr.IsValid() {
-		return dec
-	}
-	ipStr := destination.Addr.String()
-	primary := strings.ToLower(strings.TrimSuffix(t.Host, "."))
-	for _, host := range dnscache.HostsForIP(ipStr) {
-		if host == "" || host == primary {
-			continue
-		}
-		alt := h.engine.DecideDetailed(decision.Target{Host: host, IP: t.IP})
-		if alt.Mode == decision.ModeRelay || alt.Mode == decision.ModeFallback {
-			return alt
-		}
-	}
-	if pinned := dnscache.RelayHostNearIP(ipStr); pinned != "" && pinned != primary {
-		alt := h.engine.DecideDetailed(decision.Target{Host: pinned, IP: t.IP})
-		if alt.Mode == decision.ModeRelay || alt.Mode == decision.ModeFallback {
-			return alt
-		}
-	}
-	return dec
+// A shared CDN address can represent multiple unrelated domains. Only use
+// a DNS name when the exact address has one unambiguous owner in the cache.
+func (h *routingHandler) decideDest(destination M.Socksaddr, host string) decision.Decision {
+	return h.engine.DecideDetailed(decision.Target{Host: host, IP: destination.Addr})
 }
 
 func (h *routingHandler) NewConnectionEx(
@@ -338,12 +271,6 @@ func (h *routingHandler) NewConnectionEx(
 		defer onClose(nil)
 	}
 
-	// Private DNS (DNS-over-TLS) bypasses VPN DNS → HostForIP stays empty and
-	// domain rules never match. Drop DoT so the OS falls back to 198.18.0.1.
-	if destination.Port == 853 {
-		logLine(fmt.Sprintf("[dns] drop tcp/853 (Private DNS/DoT blocked) dest=%s", destination.String()))
-		return
-	}
 	// TCP DNS (RFC 7766) — some resolvers fall back after UDP; answer locally.
 	if destination.Port == 53 {
 		h.handleDNSTCP(ctx, conn)
@@ -355,54 +282,31 @@ func (h *routingHandler) NewConnectionEx(
 		return
 	}
 
-	dec := h.decideDest(destination)
-	mode := dec.Mode
 	host, destIP, destPort := splitDest(destination)
-	if host == "" && destIP != "" {
-		if pinned := dnscache.DirectHostNearIP(destIP); pinned != "" {
-			host = pinned
-		} else if pinned := dnscache.RelayHostNearIP(destIP); pinned != "" {
-			host = pinned
+	if destination.Port == 443 && destination.Addr.IsValid() && h.engine.ForceMode() == "" {
+		var tlsHost string
+		tlsHost, conn = readTLSHostname(conn)
+		if tlsHost != "" {
+			host = tlsHost
 		}
 	}
+	dec := h.decideDest(destination, host)
+	mode := dec.Mode
 	if host == "" && destIP != "" {
 		warnHostEmpty(destIP, "tcp")
 	}
 	logLine(fmt.Sprintf("[tun] tcp mode=%s rule=%s reason=%s dest=%s", mode, dec.Rule, dec.Reason, destination.String()))
 	logLine(fmt.Sprintf("[decision] host=%s ip=%s rule=%s action=%s reason=%s", host, destIP, dec.Rule, mode, dec.Reason))
-	switch mode {
-	case decision.ModeDirect:
-		// Product safety net (audit traffic-path-p0): DIRECT dial/data fail → one
-		// marked RELAY retry. Skipped under diagnostic forceMode (direct_test).
-		if !h.pipeTCP(ctx, conn, destination, host, destIP, destPort, dec, true, false) {
-			if h.engine != nil && h.engine.ForceMode() == "" {
-				dec.Reason = "direct_failed_retry_relay"
-				logLine(fmt.Sprintf("[tun] DIRECT fail → RELAY retry dest=%s reason=direct_failed_retry_relay", destination.String()))
-				h.pipeTCP(ctx, conn, destination, host, destIP, destPort, dec, false, true)
-			}
+	dec.RunRoute(func(direct bool) bool {
+		if ctx.Err() != nil {
+			return true
 		}
-	case decision.ModeFallback:
-		// Decision policy: RELAY-first + allow_direct_fallback (docs/07.4 §6).
-		if !h.pipeTCP(ctx, conn, destination, host, destIP, destPort, dec, false, true) {
-			dec.Reason = "fallback_after_relay_fail"
-			logLine(fmt.Sprintf("[tun] FALLBACK after relay fail dest=%s", destination.String()))
-			h.pipeTCP(ctx, conn, destination, host, destIP, destPort, dec, true, false)
-		}
-	default:
-		// Must-relay: no silent DIRECT (docs/07.4 §6.2).
-		// Do not arm the short relay_blackhole timer here — Meta/Instagram
-		// open many parallel TLS sockets; 3s without first_byte is a common
-		// false positive and kills the only allowed path (BUG-IG-FEED).
-		if !h.pipeTCP(ctx, conn, destination, host, destIP, destPort, dec, false, false) {
-			logLine(fmt.Sprintf("[tun] must-relay fail dest=%s (no DIRECT fallback)", destination.String()))
-		}
-	}
+		return h.pipeTCP(ctx, conn, destination, host, destIP, destPort, dec, direct)
+	})
 }
 
 // pipeTCP dials (direct or relay), emits [diag] with dial RTT + decision reason,
 // then copies until close (emitting throughput when enough bytes moved).
-// detectBlackhole: for RELAY path, dial-ok without first_byte within 3s is a fail
-// (docs/07.4 §6) so Decision can apply FALLBACK — transport itself never switches Mode.
 func (h *routingHandler) pipeTCP(
 	ctx context.Context,
 	conn net.Conn,
@@ -411,17 +315,13 @@ func (h *routingHandler) pipeTCP(
 	destPort int,
 	dec decision.Decision,
 	direct bool,
-	detectBlackhole bool,
 ) bool {
-	modeLabel := string(dec.Mode)
-	if !direct && dec.Mode == decision.ModeFallback {
-		modeLabel = "FALLBACK"
-	} else if direct && dec.Mode == decision.ModeFallback {
-		modeLabel = "FALLBACK"
-	} else if direct {
+	modeLabel := "RELAY"
+	if direct {
 		modeLabel = "DIRECT"
-	} else {
-		modeLabel = "RELAY"
+	}
+	if direct && dec.Mode == decision.ModeFallback {
+		dec.Reason = "fallback_after_relay_fail"
 	}
 	start := time.Now()
 	var remote net.Conn
@@ -443,10 +343,7 @@ func (h *routingHandler) pipeTCP(
 			emitConnLog(host, destIP, "TCP", destPort, modeLabel, dec.Rule, dec.Reason, dnscache.LastResolveMS(host), time.Since(start), 0, 0, err.Error())
 			return false
 		}
-		dialTo := relayDialAddr(destination, host, destPort)
-		if dialTo != destination.String() {
-			logLine(fmt.Sprintf("[tun] relay-tcp rewrite dest=%s dial=%s", destination.String(), dialTo))
-		}
+		dialTo := destination.String()
 		remote, err = h.client.TCP(dialTo)
 		if err != nil {
 			logLine(fmt.Sprintf("[tun] relay-tcp fail dest=%s dial=%s err=%v", destination.String(), dialTo, err))
@@ -477,62 +374,32 @@ func (h *routingHandler) pipeTCP(
 
 	// Always watch the blind spot: dial ok but no bytes either way (audit Этап 0).
 	xferCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
+	done := make(chan error, 1)
 	go func() {
-		defer close(done)
-		_ = bufio.CopyConn(xferCtx, conn, counted)
+		done <- bufio.CopyConn(xferCtx, conn, counted)
 	}()
 	noDataTimer := time.NewTimer(4 * time.Second)
 	defer noDataTimer.Stop()
 	noDataC := noDataTimer.C
-	var blackholeC <-chan time.Time
-	if detectBlackhole && !direct {
-		t := time.NewTimer(3 * time.Second)
-		defer t.Stop()
-		blackholeC = t.C
-	}
-
-	failed := false
+	defer cancel()
 loop:
 	for {
 		select {
-		case <-done:
+		case err = <-done:
 			_ = remote.Close()
 			break loop
-		case <-blackholeC:
-			blackholeC = nil
-			if firstByte.Load() == 0 {
-				cancel()
-				_ = remote.Close()
-				<-done
-				failed = true
-				logLine(fmt.Sprintf("[tun] relay blackhole (no first_byte in 3s) dest=%s", destination.String()))
-				emitDiag("tcp", host, destIP, destPort, modeLabel, dec.Rule, "relay_blackhole", h.relayID, false, 3*time.Second, "relay_blackhole", 0)
-				emitConnLog(host, destIP, "TCP", destPort, modeLabel, dec.Rule, "relay_blackhole", dnscache.LastResolveMS(host), dialDur, 0, 0, "relay_blackhole")
-				break loop
-			}
 		case <-noDataC:
 			noDataC = nil
 			if bytes.Load() == 0 {
-				cancel()
-				_ = remote.Close()
-				<-done
-				failed = true
 				logLine(fmt.Sprintf("[tun] stream_open_no_data (4s) dest=%s mode=%s", destination.String(), modeLabel))
-				emitDiag("tcp", host, destIP, destPort, modeLabel, dec.Rule, "stream_open_no_data", h.relayID, false, 4*time.Second, "stream_open_no_data", 0)
-				emitConnLog(host, destIP, "TCP", destPort, modeLabel, dec.Rule, "stream_open_no_data", dnscache.LastResolveMS(host), dialDur, 0, 0, "stream_open_no_data")
-				break loop
 			}
 		case <-ctx.Done():
 			cancel()
 			_ = remote.Close()
+			_ = conn.Close()
 			<-done
-			return false
+			return true
 		}
-	}
-
-	if failed {
-		return false
 	}
 
 	xferDur := time.Since(xferStart)
@@ -543,8 +410,14 @@ loop:
 		kbps = int(float64(total*8/1024) / xferDur.Seconds())
 		emitDiag("tcp", host, destIP, destPort, modeLabel, dec.Rule, "transfer_done", h.relayID, true, xferDur, "", kbps)
 	}
+	transferError := ""
+	if err != nil {
+		transferError = err.Error()
+	} else if fb == 0 {
+		transferError = "no_response_bytes"
+	}
 	dnsMS := dnscache.LastResolveMS(host)
-	emitConnLog(host, destIP, "TCP", destPort, modeLabel, dec.Rule, dec.Reason, dnsMS, dialDur, fb, kbps, "")
+	emitConnLog(host, destIP, "TCP", destPort, modeLabel, dec.Rule, dec.Reason, dnsMS, dialDur, fb, kbps, transferError)
 	return true
 }
 
@@ -591,10 +464,6 @@ func (h *routingHandler) NewPacketConnectionEx(
 		h.handleDNS(ctx, conn, destination)
 		return
 	}
-	if destination.Port == 853 {
-		logLine(fmt.Sprintf("[dns] drop udp/853 (Private DNS/DoT blocked) dest=%s", destination.String()))
-		return
-	}
 	if isIPv6Literal(destination) {
 		logLine(fmt.Sprintf("[tun] drop ipv6 dest=%s (relay IPv4-only)", destination.String()))
 		return
@@ -608,34 +477,20 @@ func (h *routingHandler) NewPacketConnectionEx(
 		return
 	}
 
-	dec := h.decideDest(destination)
-	mode := dec.Mode
 	host, destIP, destPort := splitDest(destination)
+	dec := h.decideDest(destination, host)
+	mode := dec.Mode
 	if host == "" && destIP != "" {
 		warnHostEmpty(destIP, "udp")
 	}
 	logLine(fmt.Sprintf("[decision] host=%s ip=%s rule=%s action=%s reason=%s proto=udp", host, destIP, dec.Rule, mode, dec.Reason))
 
-	switch mode {
-	case decision.ModeDirect:
-		if !h.relayUDP(ctx, conn, destination, true, host, destIP, destPort, dec) {
-			if h.engine != nil && h.engine.ForceMode() == "" {
-				dec.Reason = "direct_failed_retry_relay"
-				logLine(fmt.Sprintf("[tun] DIRECT-udp fail → RELAY retry dest=%s reason=direct_failed_retry_relay", destination.String()))
-				h.relayUDP(ctx, conn, destination, false, host, destIP, destPort, dec)
-			}
+	dec.RunRoute(func(direct bool) bool {
+		if ctx.Err() != nil {
+			return true
 		}
-	case decision.ModeFallback:
-		if !h.relayUDP(ctx, conn, destination, false, host, destIP, destPort, dec) {
-			dec.Reason = "fallback_after_relay_fail"
-			h.relayUDP(ctx, conn, destination, true, host, destIP, destPort, dec)
-		}
-	default:
-		// Must-relay UDP: no silent DIRECT / no quic_direct_bypass (docs/07.4 §2).
-		if !h.relayUDP(ctx, conn, destination, false, host, destIP, destPort, dec) {
-			logLine(fmt.Sprintf("[tun] must-relay-udp fail dest=%s (no DIRECT fallback)", destination.String()))
-		}
-	}
+		return h.relayUDP(ctx, conn, destination, direct, host, destIP, destPort, dec)
+	})
 }
 
 func (h *routingHandler) handleDNS(ctx context.Context, conn N.PacketConn, destination M.Socksaddr) {
@@ -722,19 +577,13 @@ func (h *routingHandler) relayUDP(
 	dec decision.Decision,
 ) bool {
 	destAddr := destination.String()
-	if !direct {
-		rewritten := relayDialAddr(destination, host, destPort)
-		if rewritten != destAddr {
-			logLine(fmt.Sprintf("[tun] relay-udp rewrite dest=%s dial=%s", destAddr, rewritten))
-			destAddr = rewritten
-		}
-	}
 	start := time.Now()
 	modeLabel := "RELAY"
 	if direct {
 		modeLabel = "DIRECT"
-	} else if dec.Mode == decision.ModeFallback {
-		modeLabel = "FALLBACK"
+	}
+	if direct && dec.Mode == decision.ModeFallback {
+		dec.Reason = "fallback_after_relay_fail"
 	}
 
 	if direct {
@@ -770,14 +619,18 @@ func (h *routingHandler) relayUDP(
 		emitDiag("udp", host, destIP, destPort, modeLabel, dec.Rule, dec.Reason, h.relayID, false, time.Since(start), err.Error(), 0)
 		return false
 	}
-	defer hyUDP.Close()
 	emitDiag("udp", host, destIP, destPort, modeLabel, dec.Rule, dec.Reason, h.relayID, true, time.Since(start), "", 0)
 
+	var once sync.Once
+	shutdown := func() { once.Do(func() { _ = conn.Close(); _ = hyUDP.Close() }) }
+	stop := context.AfterFunc(ctx, shutdown)
+	defer stop()
 	var wg sync.WaitGroup
 	wg.Add(2)
 
 	go func() {
 		defer wg.Done()
+		defer shutdown()
 		readBuffer := buf.NewPacket()
 		defer readBuffer.Release()
 		for {
@@ -800,6 +653,7 @@ func (h *routingHandler) relayUDP(
 
 	go func() {
 		defer wg.Done()
+		defer shutdown()
 		for {
 			select {
 			case <-ctx.Done():
@@ -830,11 +684,16 @@ func (h *routingHandler) relayUDP(
 }
 
 func (h *routingHandler) copyUDPToAddr(ctx context.Context, conn N.PacketConn, udpRemote *net.UDPConn, destination M.Socksaddr, raddr *net.UDPAddr) {
+	var once sync.Once
+	shutdown := func() { once.Do(func() { _ = conn.Close(); _ = udpRemote.Close() }) }
+	stop := context.AfterFunc(ctx, shutdown)
+	defer stop()
 	var wg sync.WaitGroup
 	wg.Add(2)
 
 	go func() {
 		defer wg.Done()
+		defer shutdown()
 		readBuffer := buf.NewPacket()
 		defer readBuffer.Release()
 		for {
@@ -857,6 +716,7 @@ func (h *routingHandler) copyUDPToAddr(ctx context.Context, conn N.PacketConn, u
 
 	go func() {
 		defer wg.Done()
+		defer shutdown()
 		bufData := make([]byte, 2048)
 		for {
 			select {
@@ -875,61 +735,6 @@ func (h *routingHandler) copyUDPToAddr(ctx context.Context, conn N.PacketConn, u
 			}
 			writeBuffer.Release()
 			markTrafficReady("DIRECT")
-		}
-	}()
-
-	wg.Wait()
-}
-
-func (h *routingHandler) copyUDP(ctx context.Context, conn N.PacketConn, remote net.Conn, destination M.Socksaddr, destAddr string) {
-	udpRemote, ok := remote.(*net.UDPConn)
-	if !ok {
-		return
-	}
-	var wg sync.WaitGroup
-	wg.Add(2)
-
-	go func() {
-		defer wg.Done()
-		readBuffer := buf.NewPacket()
-		defer readBuffer.Release()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			default:
-			}
-			_, err := conn.ReadPacket(readBuffer)
-			if err != nil {
-				return
-			}
-			payload := append([]byte(nil), readBuffer.Bytes()...)
-			readBuffer.Reset()
-			if _, err := udpRemote.Write(payload); err != nil {
-				return
-			}
-		}
-	}()
-
-	go func() {
-		defer wg.Done()
-		bufData := make([]byte, 2048)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			default:
-			}
-			n, err := udpRemote.Read(bufData)
-			if err != nil {
-				return
-			}
-			writeBuffer := buf.As(append([]byte(nil), bufData[:n]...))
-			if err := conn.WritePacket(writeBuffer, destination); err != nil {
-				writeBuffer.Release()
-				return
-			}
-			writeBuffer.Release()
 		}
 	}()
 
@@ -965,12 +770,8 @@ func splitDest(destination M.Socksaddr) (host, destIP string, destPort int) {
 		destIP = destination.Addr.String()
 	}
 	if host == "" && destIP != "" {
-		if pinned := dnscache.DirectHostNearIP(destIP); pinned != "" {
-			host = pinned
-		} else if pinned := dnscache.RelayHostNearIP(destIP); pinned != "" {
-			host = pinned
-		} else {
-			host = dnscache.HostForIP(destIP)
+		if names := dnscache.HostsForIP(destIP); len(names) == 1 {
+			host = names[0]
 		}
 	}
 	return host, destIP, destPort
@@ -983,22 +784,6 @@ func isIPv6Literal(destination M.Socksaddr) bool {
 		return false
 	}
 	return destination.Addr.Is6() && !destination.Addr.Is4In6()
-}
-
-// relayDialAddr prefers hostname:port for Hysteria RELAY (like Hiddify) so the
-// VPS resolves A with outbound mode:4 instead of dialing client-side IP/AAAA.
-func relayDialAddr(destination M.Socksaddr, host string, destPort int) string {
-	if host == "" {
-		return destination.String()
-	}
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	if host == "" || strings.Contains(host, ":") {
-		return destination.String()
-	}
-	if destPort <= 0 {
-		destPort = int(destination.Port)
-	}
-	return net.JoinHostPort(host, strconv.Itoa(destPort))
 }
 
 // okDiagThrottle limits successful [diag] lines per host+mode (failures/slow always emit).
@@ -1015,7 +800,7 @@ func emitDiag(proto, host, destIP string, destPort int, mode, rule, decisionReas
 	}
 	site := siteLabel(host, destIP)
 	via := strings.ToUpper(mode)
-	result := "ok"
+	result := "dial_ok"
 	reason := decisionReason
 	if reason == "" {
 		reason = reasonOK(via)

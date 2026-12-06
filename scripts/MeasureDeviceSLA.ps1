@@ -6,12 +6,12 @@
 #
 # Usage:
 #   powershell -File scripts/MeasureDeviceSLA.ps1
-#   powershell -File scripts/MeasureDeviceSLA.ps1 -ApiBase https://212-43-156-33.nip.io
+#   powershell -File scripts/MeasureDeviceSLA.ps1 -ApiBase https://194-150-220-106.nip.io
 #   powershell -File scripts/MeasureDeviceSLA.ps1 -SkipAdb
 #   powershell -File scripts/MeasureDeviceSLA.ps1 -LogFile connect-export.txt
 
 param(
-    [string]$ApiBase = "https://212-43-156-33.nip.io",
+    [string]$ApiBase = "https://194-150-220-106.nip.io",
     [switch]$SkipAdb,
     [string]$LogFile = ""
 )

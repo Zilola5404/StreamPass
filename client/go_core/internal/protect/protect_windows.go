@@ -96,10 +96,14 @@ func IsTunnelInterface(name string) bool {
 func BindPhysicalUnderlay() (index int, name string, err error) {
 	underlayMu.Lock()
 	if underlayCached {
-		idx, n := underlayIdx, underlayName
-		underlayMu.Unlock()
-		BindInterface(idx)
-		return idx, n, nil
+		iface, lookupErr := net.InterfaceByIndex(underlayIdx)
+		if lookupErr == nil && iface.Name == underlayName && iface.Flags&net.FlagUp != 0 {
+			idx, n := underlayIdx, underlayName
+			underlayMu.Unlock()
+			BindInterface(idx)
+			return idx, n, nil
+		}
+		underlayCached = false
 	}
 	underlayMu.Unlock()
 

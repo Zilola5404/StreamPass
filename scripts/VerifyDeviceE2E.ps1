@@ -4,7 +4,7 @@
 #   .\scripts\VerifyDeviceE2E.ps1 -ApkPath "...\StreamPass-v0.1.1+25-signed-arm64.apk"
 
 param(
-    [string]$BaseUrl = "https://212-43-156-33.nip.io",
+    [string]$BaseUrl = "https://194-150-220-106.nip.io",
     [string]$ApkPath = ""
 )
 

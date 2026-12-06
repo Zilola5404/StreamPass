@@ -185,3 +185,18 @@ func cidrContains(pattern string, ip netip.Addr) bool {
 	}
 	return prefix.Contains(ip)
 }
+
+// RunRoute attempts the selected path. An attempt must return true once a
+// stream is established, even if its later transfer fails, to avoid replay.
+func (d Decision) RunRoute(attempt func(direct bool) bool) {
+	switch d.Mode {
+	case ModeDirect:
+		attempt(true)
+	case ModeRelay:
+		attempt(false)
+	case ModeFallback:
+		if !attempt(false) {
+			attempt(true)
+		}
+	}
+}

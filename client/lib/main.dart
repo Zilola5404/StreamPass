@@ -15,7 +15,7 @@ import 'screens/main_shell.dart';
 
 const _apiBaseUrl = String.fromEnvironment(
   'STREAMPASS_API_URL',
-  defaultValue: 'https://212-43-156-33.nip.io/api/v1',
+  defaultValue: 'https://194-150-220-106.nip.io/api/v1',
 );
 
 void main() {

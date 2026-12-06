@@ -14,10 +14,10 @@ func TestDecideRoute_domainDirect(t *testing.T) {
 	}
 }
 
-func TestDecideRoute_defaultDirect(t *testing.T) {
+func TestDecideRoute_defaultRelay(t *testing.T) {
 	rules := `{"version":1,"rules":[{"kind":"DOMAIN","pattern":"*.ru","mode":"DIRECT"}]}`
-	got := mobile.DecideRoute(rules, "", "cloudflare.com", "")
-	if got != "DIRECT" {
+	got := mobile.DecideRoute(rules, "", "unknown.example", "")
+	if got != "RELAY" {
 		t.Fatalf("got %q want DIRECT (DefaultMode FS §6)", got)
 	}
 }

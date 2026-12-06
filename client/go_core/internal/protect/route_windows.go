@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"os/exec"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,74 +52,32 @@ func ClearSessionTunnelRoutes() error {
 	return lastErr
 }
 
-// ClearStaleTunnelDefaultRoute removes leftover 0.0.0.0/0 routes from previous
-// StreamPass crashes. Prefers session-owned gateways, then scans route table for
-// StreamPass TUN subnet gateways (10.10.0.x).
+// A crash can discard the session record. Recover only the route on our
+// named Wintun adapter, matching its current index and tunnel next hop.
 func clearStaleTunnelDefaultRouteImpl() error {
-	_ = ClearSessionTunnelRoutes()
-
-	var lastErr error
-	removed := 0
-	for _, gw := range findStaleStreamPassGateways() {
-		if err := deleteDefaultRouteViaGateway(gw); err != nil {
-			lastErr = err
-			continue
-		}
-		removed++
+	if err := ClearSessionTunnelRoutes(); err != nil {
+		return err
 	}
-	if removed == 0 && lastErr != nil {
-		return lastErr
-	}
-	return nil
+	return deleteDefaultRouteViaGateway("10.10.0.2")
 }
 
 func deleteDefaultRouteViaGateway(gateway string) error {
-	gw := strings.TrimSpace(gateway)
-	if gw == "" {
-		return nil
+	ip := net.ParseIP(gateway)
+	if ip == nil || ip.To4() == nil {
+		return fmt.Errorf("invalid tunnel gateway %q", gateway)
 	}
-	cmd := exec.Command("route", "delete", "0.0.0.0", "mask", "0.0.0.0", gw)
-	out, err := cmd.CombinedOutput()
-	text := strings.TrimSpace(string(out))
-	if err != nil {
-		lower := strings.ToLower(text)
-		if strings.Contains(lower, "not found") ||
-			strings.Contains(lower, "element not found") ||
-			strings.Contains(lower, "не найден") {
-			return nil
-		}
-		return fmt.Errorf("route delete via %s: %w (%s)", gw, err, text)
-	}
-	return nil
-}
-
-var staleGatewayRE = regexp.MustCompile(`^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(10\.10\.0\.\d+)\s+`)
-
-func findStaleStreamPassGateways() []string {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "route", "print", "-4").CombinedOutput()
+	script := fmt.Sprintf(`$ErrorActionPreference='Stop'
+ $nic = Get-NetAdapter -IncludeHidden | Where-Object { $_.Name -eq 'StreamPass' -and ([guid]$_.InterfaceGuid) -eq [guid]'f433e74a-97bd-32cd-9dcc-f7d252cf530a' }
+ foreach ($n in $nic) {
+ Get-NetRoute -InterfaceIndex $n.ifIndex -AddressFamily IPv4 -PolicyStore ActiveStore | Where-Object { $_.DestinationPrefix -eq '0.0.0.0/0' -and $_.NextHop -eq '%s' } | Remove-NetRoute -Confirm:$false
+ }`, ip.String())
+	out, err := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
 	if err != nil {
-		return []string{"10.10.0.2"}
+		return fmt.Errorf("clean StreamPass route: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
-	seen := map[string]struct{}{}
-	var gws []string
-	for _, line := range strings.Split(string(out), "\n") {
-		m := staleGatewayRE.FindStringSubmatch(line)
-		if len(m) < 2 {
-			continue
-		}
-		gw := m[1]
-		if _, ok := seen[gw]; ok {
-			continue
-		}
-		seen[gw] = struct{}{}
-		gws = append(gws, gw)
-	}
-	if len(gws) == 0 {
-		return []string{"10.10.0.2"}
-	}
-	return gws
+	return nil
 }
 
 // defaultRouteInterfaceIndex returns the Windows default-route NIC before TUN.

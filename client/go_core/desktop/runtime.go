@@ -68,7 +68,7 @@ func (r *runtime) start(req Request, emit func(Event)) error {
 		emit(Event{Type: "log", Message: fmt.Sprintf("[vpn] RELAY_CONNECTING host=%s port=%d", req.RelayHost, req.RelayPort)})
 		result, err := hyconfig.ConnectWithFallback(req.ConnectionConfig, req.RelayHost, req.RelayPort)
 		if err != nil {
-			emit(Event{Type: "log", Message: fmt.Sprintf("[vpn] RELAY_CONNECT failed: %v - continuing DIRECT-only", err)})
+			return fmt.Errorf("relay connection failed: %w", err)
 		} else {
 			hyClient = result.Client
 			pingMs = result.PingMs
@@ -86,7 +86,7 @@ func (r *runtime) start(req Request, emit func(Event)) error {
 		mtu = uint32(req.MTU)
 	}
 
-	engine, err := decision.NewAtomicEngineFromJSON(req.RulesJSON, req.ExclusionsJSON, req.RelayHost, relayLabel)
+	engine, err := decision.NewAtomicEngineFromJSON(req.RulesJSON, req.ExclusionsJSON)
 	if err != nil {
 		if hyClient != nil {
 			_ = hyClient.Close()
