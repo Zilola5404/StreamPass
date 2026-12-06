@@ -154,6 +154,13 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
         _DiagRow('TUN adapter', 'StreamPass / Wintun'),
         _DiagRow('MTU (настройка)', '${_settings.mtu}'),
       ],
+      if (Platform.isAndroid) ...[
+        _DiagRow(
+          'IPv6 policy',
+          'capture + drop + AAAA-suppress (не Variant B)',
+        ),
+        _DiagRow('VPN DNS', '198.18.0.1 (HostForIP)'),
+      ],
     ];
 
     final entries = _log.entries.reversed.toList();
@@ -196,7 +203,7 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 16),
             child: Text(
-              'Network Mode (только диагностика). Кнопка «Подключить» на главном всегда Split.',
+              'Режим маршрутизации применяется после переподключения.',
               style: TextStyle(fontWeight: FontWeight.w600),
             ),
           ),
@@ -205,7 +212,7 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
             subtitle: const Text('Product default'),
             value: 'split',
             groupValue: _settings.networkMode,
-            activeColor: AppColors.cyan,
+            activeColor: AppColors.accent,
             onChanged: (v) => _updateNetworkMode(v!),
           ),
           RadioListTile<String>(
@@ -213,7 +220,7 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
             subtitle: const Text('Force RELAY — isolate relay path (не для обычного использования)'),
             value: 'full_relay',
             groupValue: _settings.networkMode,
-            activeColor: AppColors.cyan,
+            activeColor: AppColors.accent,
             onChanged: (v) => _updateNetworkMode(v!),
           ),
           RadioListTile<String>(
@@ -221,7 +228,7 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
             subtitle: const Text('Force DIRECT full-tunnel — может «убить» интернет; только тест'),
             value: 'direct_test',
             groupValue: _settings.networkMode,
-            activeColor: AppColors.cyan,
+            activeColor: AppColors.accent,
             onChanged: (v) => _updateNetworkMode(v!),
           ),
           RadioListTile<String>(
@@ -229,14 +236,14 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
             subtitle: const Text('Drop UDP/443 (QUIC off)'),
             value: 'tcp_only',
             groupValue: _settings.networkMode,
-            activeColor: AppColors.cyan,
+            activeColor: AppColors.accent,
             onChanged: (v) => _updateNetworkMode(v!),
           ),
           SwitchListTile(
             title: const Text('UDP 443 blocked'),
             subtitle: const Text('Extra QUIC drop even in Split'),
             value: _settings.blockUdp443,
-            activeColor: AppColors.cyan,
+            activeColor: AppColors.accent,
             onChanged: (v) async {
               await _settingsService.setBlockUdp443(v);
               setState(() => _settings = _settings.copyWith(blockUdp443: v));

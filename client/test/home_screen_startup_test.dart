@@ -55,8 +55,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 2));
 
-    expect(find.text('StreamPass'), findsOneWidget);
+    expect(find.bySemanticsLabel('StreamPass'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('Включить ускорение'), findsWidgets);
   });
 
   testWidgets('HomeScreen shows relay error instead of crashing when servers empty',
@@ -99,6 +100,6 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(seconds: 2));
 
-    expect(find.text('StreamPass'), findsOneWidget);
+    expect(find.bySemanticsLabel('StreamPass'), findsOneWidget);
   });
 }

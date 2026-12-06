@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'api_timeouts.dart';
 import 'connection_log.dart';
 import 'auth_errors.dart';
 import 'auth_service.dart';
@@ -18,7 +19,7 @@ class StreamPassApi {
     required this.baseUrl,
     required this.authService,
     http.Client? client,
-  }) : _client = client ?? http.Client();
+  }) : _client = client ?? TimedHttpClient();
 
   static final _log = ConnectionLog.instance;
 
@@ -70,9 +71,20 @@ class StreamPassApi {
     return SubscriptionInfo.fromJson(body as Map<String, dynamic>);
   }
 
+  Future<String> createOrder(String planCode) async {
+    final body = await _post('/orders', {
+      'plan_code': planCode,
+      'resume_checkout': true,
+    });
+    return (body as Map<String, dynamic>)['order_id'] as String;
+  }
+
   /// Returns a payment confirmation URL (Telegram invoice link or card redirect).
-  Future<String> createPayment({String planCode = 'month'}) async {
-    final body = await _post('/payments', {'plan_code': planCode});
+  Future<String> createPayment({String planCode = 'personal_basic', String? orderId}) async {
+    final body = await _post('/payments', {
+      'plan_code': planCode,
+      if (orderId != null) 'order_id': orderId,
+    });
     final map = body as Map<String, dynamic>;
     return (map['confirmation_url'] ?? map['invoice_link']) as String;
   }
@@ -340,21 +352,75 @@ class TelemetryPayload {
 class SubscriptionInfo {
   final bool isActive;
   final DateTime? activeUntil;
+  final DateTime? trialEndsAt;
+  final String status;
+  final String source;
+  final String planCode;
+  final int daysLeft;
+  final int hoursLeft;
+  final int maxDevices;
+  final String errorCode;
+  final String referralCode;
 
-  const SubscriptionInfo({required this.isActive, this.activeUntil});
+  const SubscriptionInfo({
+    required this.isActive,
+    this.activeUntil,
+    this.trialEndsAt,
+    this.status = '',
+    this.source = '',
+    this.planCode = '',
+    this.daysLeft = 0,
+    this.hoursLeft = 0,
+    this.maxDevices = 0,
+    this.errorCode = '',
+    this.referralCode = '',
+  });
 
-  /// The exact status string the backend uses is matched tolerantly
-  /// (case-insensitive "ACTIVE" substring, or an active_until timestamp
-  /// still in the future) rather than a single hardcoded literal — this
-  /// degrades safely (reports "inactive") instead of silently misreading
-  /// a paid user as unpaid if the exact wording ever changes.
+  bool get isTrial => status.toUpperCase() == 'TRIAL' || source == 'trial';
+  bool get isCanceled => status.toUpperCase() == 'CANCELED';
+  bool get isExpired =>
+      status.toUpperCase() == 'EXPIRED' ||
+      (!isActive && (activeUntil != null || trialEndsAt != null));
+  bool get isTrialExpired =>
+      errorCode == 'TRIAL_EXPIRED' ||
+      (isExpired && (isTrial || source == 'trial'));
+
   factory SubscriptionInfo.fromJson(Map<String, dynamic> json) {
     final statusStr = (json['status'] as String? ?? '').toUpperCase();
     final untilRaw = json['active_until'] as String?;
     final until = untilRaw != null ? DateTime.tryParse(untilRaw) : null;
-    final active = statusStr == 'ACTIVE' ||
-        (until != null && until.isAfter(DateTime.now()));
-    return SubscriptionInfo(isActive: active, activeUntil: until);
+    final trialRaw = json['trial_ends_at'] as String?;
+    final trialUntil = trialRaw != null ? DateTime.tryParse(trialRaw) : null;
+    final source = (json['source'] as String? ?? '').toLowerCase();
+    final planCode = json['plan_code'] as String? ?? '';
+    final daysLeft = (json['days_left'] as num?)?.toInt() ?? 0;
+    final hoursLeft = (json['hours_left'] as num?)?.toInt() ?? 0;
+    final maxDevices = (json['max_devices'] as num?)?.toInt() ?? 0;
+    final errorCode = json['error_code'] as String? ?? '';
+    final accessAllowed = json['access_allowed'];
+    final bool active;
+    if (accessAllowed is bool) {
+      active = accessAllowed;
+    } else {
+      // Connect allowed: TRIAL / ACTIVE / CANCELED (with remaining time).
+      active = statusStr == 'ACTIVE' ||
+          statusStr == 'TRIAL' ||
+          statusStr == 'CANCELED' ||
+          (until != null && until.isAfter(DateTime.now()));
+    }
+    return SubscriptionInfo(
+      isActive: active,
+      activeUntil: until,
+      trialEndsAt: trialUntil,
+      status: statusStr,
+      source: source,
+      planCode: planCode,
+      daysLeft: daysLeft,
+      hoursLeft: hoursLeft,
+      maxDevices: maxDevices,
+      errorCode: errorCode,
+      referralCode: json['referral_code'] as String? ?? '',
+    );
   }
 }
 
@@ -364,6 +430,9 @@ class PlanInfo {
   final int amountRub;
   final int periodDays;
   final String currency;
+  final int maxDevices;
+  final int maxUsers;
+  final String description;
 
   const PlanInfo({
     required this.code,
@@ -371,6 +440,9 @@ class PlanInfo {
     required this.amountRub,
     required this.periodDays,
     this.currency = 'RUB',
+    this.maxDevices = 0,
+    this.maxUsers = 0,
+    this.description = '',
   });
 
   factory PlanInfo.fromJson(Map<String, dynamic> json) => PlanInfo(
@@ -379,6 +451,9 @@ class PlanInfo {
         amountRub: (json['amount_rub'] as num?)?.toInt() ?? 0,
         periodDays: (json['period_days'] as num?)?.toInt() ?? 0,
         currency: (json['currency'] as String?)?.toUpperCase() ?? 'RUB',
+        maxDevices: (json['max_devices'] as num?)?.toInt() ?? 0,
+        maxUsers: (json['max_users'] as num?)?.toInt() ?? 0,
+        description: json['description'] as String? ?? '',
       );
 
   String get priceLabel {
@@ -389,6 +464,7 @@ class PlanInfo {
 }
 
 class PaymentRecord {
+  final String orderId;
   final String id;
   final int amountRub;
   final int periodDays;
@@ -396,6 +472,7 @@ class PaymentRecord {
   final DateTime? createdAt;
 
   const PaymentRecord({
+    this.orderId = '',
     required this.id,
     required this.amountRub,
     required this.periodDays,
@@ -404,6 +481,7 @@ class PaymentRecord {
   });
 
   factory PaymentRecord.fromJson(Map<String, dynamic> json) => PaymentRecord(
+        orderId: json['order_id'] as String? ?? '',
         id: json['id'] as String? ?? '',
         amountRub: (json['amount_rub'] as num?)?.toInt() ?? 0,
         periodDays: (json['period_days'] as num?)?.toInt() ?? 0,

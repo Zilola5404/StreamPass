@@ -1,10 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show SocketException;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 
 import '../main.dart' show navigateToLogin;
 import '../build_info.dart';
@@ -14,13 +13,14 @@ import '../services/auth_service.dart';
 import '../services/rule_engine_service.dart';
 import '../services/settings_service.dart';
 import '../services/streampass_api.dart';
+import '../services/api_timeouts.dart';
+import '../services/user_facing_errors.dart';
 import '../services/vpn_channel.dart';
 import '../services/connection_controller.dart';
 import '../services/client_update.dart';
 import '../services/diag_uploader.dart';
 import '../services/connection_duration.dart';
 import '../services/relay_picker.dart';
-import '../services/region_catalog.dart';
 import '../services/session_stats.dart';
 import '../theme/app_theme.dart';
 import '../layout/adaptive.dart';
@@ -60,7 +60,8 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
   final _connectLog = ConnectionLog.instance;
   late final RuleEngineService _ruleEngine = RuleEngineService(api: widget.api);
   int _pendingRulesVersion = 0;
-  DateTime? _connectedSince;
+  /// Cursor for partial online-stats flush (not the UI session clock).
+  DateTime? _statsAccruedUntil;
   Timer? _durationTimer;
   Timer? _healthTimer;
   String _durationLabel = 'Smart routing';
@@ -68,6 +69,11 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
   bool _failoverInFlight = false;
   DiagUploader? _diagUploader;
   Timer? _statsFlushTimer;
+  /// RELEASE-NETWORK-001: tear down if first_byte never arrives (Android).
+  Timer? _androidTrafficWatchdog;
+  /// Issue #4: autoConnect must not loop forever when server is offline.
+  int _autoConnectFailures = 0;
+  static const _maxAutoConnectFailures = 2;
 
   @override
   bool get wantKeepAlive => true;
@@ -98,22 +104,115 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
     await _checkClientUpdate();
     await _loadSubscription();
     await _loadStartupData();
+    await _enforceEntitlement();
     await _restoreVpnState();
+  }
+
+  /// Disconnect tunnel when subscription expired or no healthy relay is available.
+  Future<void> _enforceEntitlement() async {
+    final entitled = _subscription?.isActive == true;
+    final relay = _selectedRelay;
+    final relayOk = relay != null &&
+        relay.healthy &&
+        relay.connectionConfig.isNotEmpty;
+    if (entitled && relayOk) return;
+
+    try {
+      final native = await VpnChannel.fetchNativeStatus();
+      final tunnelUp = native?.event == VpnEvent.connected ||
+          native?.event == VpnEvent.connecting;
+      if (!tunnelUp && _state != ConnState.connected && _state != ConnState.connecting) {
+        return;
+      }
+    } catch (_) {}
+
+    _connectLog.warn('connect', 'entitlement disconnect', {
+      'subscription': '${_subscription?.isActive ?? false}',
+      'relay': relay?.id ?? 'none',
+      'relayHealthy': '${relay?.healthy ?? false}',
+    });
+    try {
+      await VpnChannel.disconnect();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _state = ConnState.disconnected;
+      _stopDurationTimer();
+      if (!entitled) {
+        _errorMessage = null;
+      } else if (!relayOk) {
+        _errorMessage = UserFacingErrors.serverUnavailable;
+        _selectedRelay = null;
+      }
+    });
+  }
+
+  /// Refreshes subscription + server catalog before connect; returns false when blocked.
+  Future<bool> _refreshConnectPrerequisites() async {
+    try {
+      late SubscriptionInfo info;
+      late List<RelayServer> servers;
+      late AppSettings settings;
+      await Future.wait<void>([
+        widget.api.fetchSubscription().then<void>((value) => info = value),
+        widget.api.fetchServers().then<void>((value) => servers = value),
+        SettingsService().load().then<void>((value) => settings = value),
+      ]);
+      final selected = pickBestRelay(
+        servers,
+        preferredRegion: settings.preferredRegion,
+        preferredServerId: settings.preferredServerId,
+        autoSelect: settings.autoSelectRelay,
+      );
+      if (!mounted) return false;
+      setState(() {
+        _subscription = info;
+        _loadingSubscription = false;
+        _selectedRelay = selected;
+        _loadingRelay = false;
+        _pingMs = selected?.rttMs;
+        _subscriptionCheckFailed = false;
+      });
+      _connectLog.info('api', 'connect prerequisites', {
+        'subscription': '${info.isActive}',
+        'healthyRelays': '${connectableRelays(servers).length}',
+        'selected': selected?.id ?? 'none',
+      });
+      if (!info.isActive) return false;
+      if (selected == null) return false;
+      return true;
+    } on SessionExpiredException {
+      if (mounted) {
+        navigateToLogin(context, widget.authService, widget.api);
+      }
+      return false;
+    } catch (e) {
+      if (!mounted) return false;
+      _connectLog.error('connect', 'prerequisites refresh failed', {'error': '$e'});
+      final mapped = UserFacingErrors.map(e, fallback: UserFacingErrors.serverUnavailable);
+      setState(() {
+        _subscriptionCheckFailed = UserFacingErrors.isNetworkOrServer(e);
+        _errorMessage = mapped;
+        _state = ConnState.error;
+      });
+      return false;
+    }
   }
 
   Future<void> _restoreVpnState() async {
     try {
+      if (_subscription?.isActive != true || _selectedRelay == null) {
+        return;
+      }
       final native = await VpnChannel.fetchNativeStatus();
       if (!mounted || native == null) return;
       if (native.event != VpnEvent.connected) return;
       if (!ConnectionController.instance.showConnected) return;
       setState(() {
         _state = ConnState.connected;
-        _connectedSince = DateTime.now();
-        _durationLabel = formatConnectionDuration(Duration.zero);
         _pingMs = _effectivePing(native.pingMs);
       });
-      _startDurationTimer();
+      _beginConnectedSession();
       unawaited(_ruleEngine.start(initialVersion: _pendingRulesVersion));
     } catch (_) {
       // Non-fatal — UI stays on disconnected until user connects.
@@ -201,24 +300,13 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
       if (!mounted) return;
       _connectLog.error('api', 'subscription fetch failed', {'error': '$e'});
       setState(() {
-        _subscriptionCheckFailed = _isNetworkError(e);
+        _subscriptionCheckFailed = UserFacingErrors.isNetworkOrServer(e);
         _subscription = _subscriptionCheckFailed
             ? null
             : const SubscriptionInfo(isActive: false);
         _loadingSubscription = false;
       });
     }
-  }
-
-  bool _isNetworkError(Object e) {
-    if (e is SocketException) return true;
-    if (e is http.ClientException) return true;
-    if (e is ApiException && e.statusCode >= 500) return true;
-    final msg = e.toString().toLowerCase();
-    return msg.contains('failed host lookup') ||
-        msg.contains('connection timed out') ||
-        msg.contains('connection refused') ||
-        msg.contains('network is unreachable');
   }
 
   Future<void> _openSubscriptionScreen() async {
@@ -260,7 +348,7 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
     } catch (e) {
       if (!mounted) return;
       _connectLog.error('api', 'fetchServers failed', {'error': '$e'});
-      final network = _isNetworkError(e);
+      final network = UserFacingErrors.isNetworkOrServer(e);
       setState(() {
         _loadingRelay = false;
         if (network) {
@@ -268,7 +356,10 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
           _errorMessage = null;
           _state = ConnState.disconnected;
         } else {
-          _errorMessage = e is ApiException ? e.message : 'Не удалось загрузить список серверов';
+          _errorMessage = UserFacingErrors.map(
+            e,
+            fallback: UserFacingErrors.serverUnavailable,
+          );
           _state = ConnState.error;
         }
       });
@@ -351,10 +442,28 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
 
   Future<void> _maybeAutoConnect() async {
     if (_subscription?.isActive != true) return;
+    if (_autoConnectFailures >= _maxAutoConnectFailures) {
+      _connectLog.warn('connect', 'autoConnect stopped after failures', {
+        'failures': '$_autoConnectFailures',
+      });
+      return;
+    }
     final settings = await SettingsService().load();
     if (settings.autoConnect && _state == ConnState.disconnected) {
-      await _toggleConnection();
+      await _toggleConnection(fromAuto: true);
     }
+  }
+
+  void _noteAutoConnectFailure({bool fromAuto = false}) {
+    if (!fromAuto) return;
+    _autoConnectFailures++;
+    _connectLog.warn('connect', 'autoConnect failure counted', {
+      'failures': '$_autoConnectFailures',
+    });
+  }
+
+  void _resetAutoConnectFailures() {
+    _autoConnectFailures = 0;
   }
 
   @override
@@ -363,19 +472,45 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
     _durationTimer?.cancel();
     _statsFlushTimer?.cancel();
     _healthTimer?.cancel();
+    _androidTrafficWatchdog?.cancel();
     _ruleEngine.stop();
     _sub?.cancel();
     ConnectionController.instance.removeListener(_onGlobalConnection);
     super.dispose();
   }
 
+  void _armAndroidTrafficWatchdog() {
+    _androidTrafficWatchdog?.cancel();
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    _androidTrafficWatchdog = Timer(ApiTimeouts.trafficReady, () {
+      if (!mounted) return;
+      final c = ConnectionController.instance;
+      if (c.trafficReady) return;
+      if (c.event != VpnEvent.connected && c.event != VpnEvent.connecting) {
+        return;
+      }
+      _connectLog.warn('vpn', 'traffic_ready timeout — tearing down');
+      setState(() {
+        _state = ConnState.error;
+        _errorMessage = UserFacingErrors.connectFailed;
+      });
+      unawaited(_safeDisconnectAfterError());
+    });
+  }
+
+  void _cancelAndroidTrafficWatchdog() {
+    _androidTrafficWatchdog?.cancel();
+    _androidTrafficWatchdog = null;
+  }
+
   void _startDurationTimer() {
     _durationTimer?.cancel();
     _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      final since = _connectedSince;
-      if (!mounted || since == null) return;
+      if (!mounted) return;
+      final c = ConnectionController.instance;
+      if (!c.showConnected) return;
       setState(() {
-        _durationLabel = formatConnectionDuration(DateTime.now().difference(since));
+        _durationLabel = formatConnectionDuration(c.liveSessionDuration);
       });
     });
     _startStatsFlushTimer();
@@ -390,12 +525,14 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
   }
 
   void _flushPartialOnlineStats() {
-    final since = _connectedSince;
-    if (since == null || _state != ConnState.connected) return;
-    final sec = DateTime.now().difference(since).inSeconds;
+    final sessionStart = ConnectionController.instance.sessionStartedAt;
+    if (sessionStart == null || _state != ConnState.connected) return;
+    final from = _statsAccruedUntil ?? sessionStart;
+    final now = DateTime.now();
+    final sec = now.difference(from).inSeconds;
     if (sec <= 0) return;
     unawaited(_sessionStats.addOnlineSeconds(sec));
-    _connectedSince = DateTime.now();
+    _statsAccruedUntil = now;
     final ping = _pingMs;
     if (ping != null && ping > 0) {
       unawaited(_sessionStats.recordRtt(ping));
@@ -403,25 +540,41 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
   }
 
   void _stopDurationTimer() {
-    final since = _connectedSince;
-    if (since != null) {
-      final sec = DateTime.now().difference(since).inSeconds;
+    final sessionStart = ConnectionController.instance.sessionStartedAt;
+    // Prefer local accrued cursor; session clock may already be cleared on disconnect.
+    final from = _statsAccruedUntil ?? sessionStart;
+    if (from != null) {
+      final sec = DateTime.now().difference(from).inSeconds;
       if (sec > 0) {
         unawaited(_sessionStats.addOnlineSeconds(sec));
       }
     }
     _durationTimer?.cancel();
     _durationTimer = null;
-    _connectedSince = null;
+    _statsAccruedUntil = null;
     _durationLabel = 'Smart routing';
     _statsFlushTimer?.cancel();
     _statsFlushTimer = null;
     _stopHealthPoll();
   }
 
+  /// Arms UI timers once per user-visible connected session (shared clock).
+  void _beginConnectedSession() {
+    final c = ConnectionController.instance;
+    if (!c.showConnected) return;
+    final since = c.sessionStartedAt;
+    if (since == null) return;
+    final first = _durationTimer == null;
+    _statsAccruedUntil ??= since;
+    if (first) {
+      _durationLabel = formatConnectionDuration(c.liveSessionDuration);
+      _startDurationTimer();
+    }
+  }
+
   void _startHealthPoll() {
     _healthTimer?.cancel();
-    _healthTimer = Timer.periodic(const Duration(seconds: 60), (_) {
+    _healthTimer = Timer.periodic(const Duration(seconds: 10), (_) {
       unawaited(_checkRelayHealth());
     });
   }
@@ -510,12 +663,16 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
     final c = ConnectionController.instance;
     // Stage 6: traffic_ready may arrive after VpnEvent.connected — flip UI then.
     if (c.showConnected && _state == ConnState.connecting) {
+      if (c.trafficReady) {
+        _connectLog.info('connect', 'release traffic ready');
+      }
+      _cancelAndroidTrafficWatchdog();
       setState(() {
         _state = ConnState.connected;
-        _connectedSince ??= DateTime.now();
-        _durationLabel = formatConnectionDuration(Duration.zero);
-        _startDurationTimer();
+        _errorMessage = null;
       });
+      _resetAutoConnectFailures();
+      _beginConnectedSession();
       return;
     }
     _onStatus(c.status);
@@ -538,16 +695,23 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
     setState(() {
       switch (update.event) {
         case VpnEvent.connecting:
+          // Ignore transient connecting while already user-visible connected
+          // (e.g. async relay attach must not reset the session timer).
+          if (_state == ConnState.connected &&
+              ConnectionController.instance.showConnected) {
+            break;
+          }
+          if (_state == ConnState.disconnecting) break;
           _state = ConnState.connecting;
           _stopDurationTimer();
         case VpnEvent.connected:
           if (!ConnectionController.instance.showConnected) {
             _state = ConnState.connecting;
           } else {
+            _cancelAndroidTrafficWatchdog();
             _state = ConnState.connected;
-            _connectedSince = DateTime.now();
-            _durationLabel = formatConnectionDuration(Duration.zero);
-            _startDurationTimer();
+            _errorMessage = null;
+            _resetAutoConnectFailures();
             _pingMs = _effectivePing(update.pingMs);
             final ping = _pingMs;
             if (ping != null && ping > 0) {
@@ -555,37 +719,62 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
             }
           }
         case VpnEvent.disconnected:
-          _state = ConnState.disconnected;
+          _cancelAndroidTrafficWatchdog();
+          if (_state == ConnState.disconnecting) {
+            _state = ConnState.disconnected;
+          } else if (_state != ConnState.error) {
+            _state = ConnState.disconnected;
+          }
           _stopDurationTimer();
           _pingMs = _effectivePing(_selectedRelay?.rttMs);
         case VpnEvent.permissionDenied:
+          _cancelAndroidTrafficWatchdog();
           _state = ConnState.error;
           _stopDurationTimer();
-          _errorMessage = 'Нужно разрешение на VPN-соединение';
+          _errorMessage = UserFacingErrors.permissionDenied;
         case VpnEvent.error:
+          _cancelAndroidTrafficWatchdog();
           _state = ConnState.error;
           _stopDurationTimer();
-          final msg = update.errorMessage ?? 'Ошибка подключения';
-          if (AuthErrorCodes.isExpiredMessage(msg)) {
-            _errorMessage = 'Сессия истекла. Войдите снова';
+          final raw = update.errorMessage ?? '';
+          if (AuthErrorCodes.isExpiredMessage(raw)) {
+            _errorMessage = UserFacingErrors.sessionExpired;
             navigateToLogin(context, widget.authService, widget.api);
           } else {
-            _errorMessage = msg;
-            if (_autoMode) {
+            _errorMessage = UserFacingErrors.map(
+              raw,
+              fallback: UserFacingErrors.connectFailed,
+            );
+            // Tear down any half-open tunnel (esp. Windows async relay fail).
+            unawaited(_safeDisconnectAfterError());
+            if (_autoMode &&
+                !UserFacingErrors.isServerUnavailableMessage(_errorMessage)) {
               unawaited(_tryFailoverAfterError());
             }
           }
       }
     });
+    if (update.event == VpnEvent.connected &&
+        ConnectionController.instance.showConnected) {
+      _beginConnectedSession();
+    }
+  }
+
+  Future<void> _safeDisconnectAfterError() async {
+    try {
+      await VpnChannel.disconnect();
+    } catch (_) {}
   }
 
   Future<void> _tryFailoverAfterError() async {
     if (_failoverInFlight || !_autoMode) return;
+    if (_autoConnectFailures >= _maxAutoConnectFailures) return;
+    if (UserFacingErrors.isServerUnavailableMessage(_errorMessage)) return;
     try {
       final settings = await SettingsService().load();
       if (!settings.autoSelectRelay) return;
       final servers = await widget.api.fetchServers();
-      final others = servers
+      final others = connectableRelays(servers)
           .where((s) => s.id != _selectedRelay?.id)
           .toList();
       final best = pickBestRelay(
@@ -599,46 +788,63 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
     } catch (_) {}
   }
 
-  Future<void> _toggleConnection() async {
+  Future<void> _toggleConnection({bool fromAuto = false}) async {
+    if (_state == ConnState.disconnecting) return;
+
     if (_state == ConnState.connected || _state == ConnState.connecting) {
       setState(() {
-        _state = ConnState.disconnected;
+        _state = ConnState.disconnecting;
         _stopDurationTimer();
       });
       try {
         await VpnChannel.disconnect();
-      } catch (_) {
+      } catch (_) {}
+      if (mounted) {
+        setState(() => _state = ConnState.disconnected);
+      }
+      return;
+    }
+
+    // Manual retry clears autoConnect budget.
+    if (!fromAuto) {
+      _resetAutoConnectFailures();
+    }
+
+    setState(() {
+      _state = ConnState.connecting;
+      _errorMessage = null;
+    });
+    final allowed = await _refreshConnectPrerequisites();
+    if (!allowed) {
+      if (_subscription?.isActive != true && !_subscriptionCheckFailed) {
+        _connectLog.warn('connect', 'blocked: subscription inactive');
         if (mounted) {
           setState(() => _state = ConnState.disconnected);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Пробный период закончился. Выберите тариф.'),
+              duration: Duration(seconds: 3),
+            ),
+          );
         }
+        await _openSubscriptionScreen();
+      } else {
+        _connectLog.warn('connect', 'blocked: no healthy servers / api');
+        if (mounted) {
+          setState(() {
+            _state = ConnState.error;
+            _errorMessage ??= UserFacingErrors.serverUnavailable;
+          });
+        }
+        _noteAutoConnectFailure(fromAuto: fromAuto);
+      }
+      if (mounted && _state == ConnState.connecting) {
+        setState(() => _state = ConnState.disconnected);
       }
       return;
     }
 
-    if (_subscription?.isActive != true) {
-      _connectLog.warn('connect', 'blocked: subscription inactive');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Для подключения нужна активная подписка'),
-            duration: Duration(seconds: 3),
-          ),
-        );
-      }
-      await _openSubscriptionScreen();
-      return;
-    }
-
-    final relay = _selectedRelay;
-    if (relay == null) {
-      _connectLog.error('connect', 'blocked: no relay selected');
-      setState(() {
-        _state = ConnState.error;
-        _errorMessage = 'Нет доступных серверов. Попробуйте позже';
-      });
-      return;
-    }
-
+    final relay = _selectedRelay!;
     _connectLog.beginConnectSession(relayId: relay.id, host: relay.host);
     _connectLog.info('app', 'build ${BuildInfo.label}');
     setState(() {
@@ -654,8 +860,6 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
       var blockUdp443 = false;
       var optionsJson = '';
       try {
-        final ruleSet = await widget.api.fetchRules();
-        rulesJson = jsonEncode(ruleSet.toJson());
         final settings = await SettingsService().load();
         exclusionsJson = jsonEncode(settings.exclusions);
         bypassPackagesJson = jsonEncode(settings.bypassPackages);
@@ -679,6 +883,8 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
           _connectLog.warn('vpn',
               'diagnostic networkMode=$networkMode (not product split)');
         }
+        final ruleSet = await widget.api.fetchRules().timeout(ApiTimeouts.http);
+        rulesJson = jsonEncode(ruleSet.toJson());
         _pendingRulesVersion = ruleSet.version;
         _connectLog.info('decision', 'rules loaded', {
           'version': '${ruleSet.version}',
@@ -702,15 +908,40 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
         optionsJson: optionsJson,
       );
       if (!accepted && mounted) {
-        setState(() => _state = ConnState.disconnected);
+        setState(() {
+          _state = ConnState.error;
+          _errorMessage = UserFacingErrors.connectFailed;
+        });
+        _noteAutoConnectFailure(fromAuto: fromAuto);
+      } else if (accepted) {
+        // accepted=true: statusStream drives connected / traffic_ready.
+        _armAndroidTrafficWatchdog();
       }
     } on VpnConnectException catch (e) {
       _connectLog.error('connect', 'VpnConnectException', {'message': e.message});
       if (!mounted) return;
       setState(() {
         _state = ConnState.error;
-        _errorMessage = e.message;
+        _errorMessage = UserFacingErrors.map(
+          e.message,
+          fallback: UserFacingErrors.connectFailed,
+        );
       });
+      _noteAutoConnectFailure(fromAuto: fromAuto);
+      unawaited(_safeDisconnectAfterError());
+    } catch (e) {
+      // TimeoutException / unexpected — never leave UI stuck in connecting.
+      _connectLog.error('connect', 'connect failed', {'error': '$e'});
+      if (!mounted) return;
+      setState(() {
+        _state = ConnState.error;
+        _errorMessage = UserFacingErrors.map(
+          e,
+          fallback: UserFacingErrors.connectFailed,
+        );
+      });
+      _noteAutoConnectFailure(fromAuto: fromAuto);
+      unawaited(_safeDisconnectAfterError());
     }
   }
 
@@ -718,15 +949,17 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
   Widget build(BuildContext context) {
     super.build(context);
     final statusText = switch (_state) {
-      ConnState.connected => 'Подключено',
-      ConnState.connecting => 'Подключение...',
-      ConnState.disconnected => 'Готов к подключению',
-      ConnState.error => _errorMessage ?? 'Ошибка',
+      ConnState.connected => UserFacingErrors.connected,
+      ConnState.connecting => UserFacingErrors.connecting,
+      ConnState.disconnecting => UserFacingErrors.disconnecting,
+      ConnState.disconnected => 'Ускорение выключено',
+      ConnState.error =>
+        _errorMessage ?? UserFacingErrors.connectFailed,
     };
 
     return Stack(
       children: [
-        const _AmbientBackground(),
+        _AmbientBackground(state: _state),
         SafeArea(
             child: Column(
               children: [
@@ -754,7 +987,7 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
                     builder: (context, constraints) {
                       final wide = isWideLayout(context);
                       final width = wide
-                          ? constraints.maxWidth.clamp(0, 560).toDouble()
+                          ? constraints.maxWidth.clamp(0, 980).toDouble()
                           : constraints.maxWidth;
                       return Align(
                         alignment: Alignment.topCenter,
@@ -764,31 +997,11 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
                           child: ListView(
                     padding: const EdgeInsets.fromLTRB(22, 8, 22, 24),
                     children: [
-                      Center(
-                        child: _StatusChip(
-                          label: _state == ConnState.connected
-                              ? 'Система активна'
-                              : (_state == ConnState.connecting &&
-                                      !kIsWeb &&
-                                      defaultTargetPlatform ==
-                                          TargetPlatform.windows &&
-                                      !ConnectionController
-                                          .instance.trafficReady)
-                                  ? 'Ожидание traffic_ready…'
-                                  : 'Авто-маршрут готов',
-                          active: _state != ConnState.error,
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      Center(
-                        child: ConnectOrb(
-                          state: _state,
-                          label: statusText,
-                          subtitle: _state == ConnState.connected
-                              ? _durationLabel
-                              : 'Smart routing',
-                          onTap: _toggleConnection,
-                        ),
+                      ConnectOrb(
+                        state: _state,
+                        label: statusText,
+                        subtitle: _state == ConnState.connected ? _durationLabel : '',
+                        onTap: _toggleConnection,
                       ),
                       const SizedBox(height: 24),
                       if (!_loadingSubscription && _subscriptionCheckFailed) ...[
@@ -803,8 +1016,16 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
                           _bootstrap();
                         }),
                         const SizedBox(height: 14),
+                      ] else if (!_loadingSubscription &&
+                          _subscription?.isTrial == true &&
+                          _subscription?.isActive == true) ...[
+                        _TrialBanner(
+                          daysLeft: _subscription!.daysLeft,
+                          onTap: _openSubscriptionScreen,
+                        ),
+                        const SizedBox(height: 14),
                       ] else if (!_loadingSubscription && _subscription?.isActive != true) ...[
-                        _SubscriptionBanner(onTap: _openSubscriptionScreen),
+                        _PaywallBanner(onTap: _openSubscriptionScreen),
                         const SizedBox(height: 14),
                       ],
                       _RelayCard(
@@ -815,7 +1036,6 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
                       ),
                       const SizedBox(height: 14),
                       _RouteCard(
-                        state: _state,
                         autoMode: _autoMode,
                         onAutoModeChanged: _setAutoMode,
                       ),
@@ -861,10 +1081,30 @@ class _TopBar extends StatelessWidget {
           else
             const SizedBox(width: 48),
           Expanded(
-            child: Text(
-              'StreamPass',
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.titleMedium,
+            child: Center(
+              child: Semantics(
+                image: true,
+                label: 'StreamPass',
+                child: ExcludeSemantics(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const _HeaderArrow(),
+                        const SizedBox(width: 5),
+                        ClipRect(
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            widthFactor: .72,
+                            child: Image.asset('assets/razgon/header.png', width: 150, height: 33),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ),
           ),
           IconButton(
@@ -880,44 +1120,71 @@ class _TopBar extends StatelessWidget {
   }
 }
 
-class _StatusChip extends StatelessWidget {
-  final String label;
-  final bool active;
 
-  const _StatusChip({required this.label, required this.active});
+class _HeaderArrow extends StatefulWidget {
+  const _HeaderArrow();
+
+  @override
+  State<_HeaderArrow> createState() => _HeaderArrowState();
+}
+
+class _HeaderArrowState extends State<_HeaderArrow>
+    with SingleTickerProviderStateMixin {
+  late final _light = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 5),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context) || !TickerMode.of(context)) {
+      _light.stop();
+      _light.value = 0;
+    } else if (!_light.isAnimating) {
+      _light.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _light.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: AppColors.surface.withOpacity(0.78),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: AppColors.cyan.withOpacity(0.18)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 9,
-              height: 9,
-              decoration: BoxDecoration(
-                color: active ? AppColors.green : AppColors.danger,
-                shape: BoxShape.circle,
-                boxShadow: [
-                  BoxShadow(
-                    color: (active ? AppColors.green : AppColors.danger)
-                        .withOpacity(0.5),
-                    blurRadius: 12,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 9),
-            Text(label, style: Theme.of(context).textTheme.bodySmall),
-          ],
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _light,
+        child: ShaderMask(
+          blendMode: BlendMode.srcIn,
+          shaderCallback: (bounds) => const LinearGradient(
+            begin: Alignment(-.35, -1),
+            end: Alignment(.35, 1),
+            colors: [Color(0xFFFFAA56), Color(0xFFFF6B13), Color(0xFFC53604)],
+            stops: [0, .43, 1],
+          ).createShader(bounds),
+          child: Image.asset('assets/razgon/flat.png', width: 38, height: 33),
         ),
+        builder: (context, child) {
+          final progress = ((_light.value - .30) / .50).clamp(0.0, 1.0);
+          final sweep = Curves.easeInOutCubic.transform(progress);
+          final x = -2 + 4 * sweep;
+          return ShaderMask(
+            blendMode: BlendMode.srcATop,
+            shaderCallback: (bounds) => LinearGradient(
+              begin: Alignment(x - .32, -.12),
+              end: Alignment(x + .32, .12),
+              colors: const [
+                Color(0x00FFF2D9),
+                Color(0xBBFFE2B4),
+                Color(0x00FFF2D9),
+              ],
+            ).createShader(bounds),
+            child: child,
+          );
+        },
       ),
     );
   }
@@ -939,12 +1206,12 @@ class _BackendUnreachableBanner extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Нет связи с сервером',
+                Text(UserFacingErrors.serverUnavailable,
                     style: Theme.of(context).textTheme.titleMedium),
                 const SizedBox(height: 4),
                 Text(
-                  'Список серверов и подписка не загрузились. '
-                  'Проверьте интернет или отключите VPN и нажмите «Повторить».',
+                  'Не удалось загрузить серверы и подписку. '
+                  'Проверьте интернет и нажмите «Повторить».',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 10),
@@ -958,9 +1225,49 @@ class _BackendUnreachableBanner extends StatelessWidget {
   }
 }
 
-class _SubscriptionBanner extends StatelessWidget {
+class _TrialBanner extends StatelessWidget {
+  final int daysLeft;
   final VoidCallback onTap;
-  const _SubscriptionBanner({required this.onTap});
+  const _TrialBanner({required this.daysLeft, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final label = daysLeft <= 0
+        ? 'Пробный период заканчивается сегодня'
+        : daysLeft == 1
+            ? 'Пробный период: остался 1 день'
+            : 'Пробный период: осталось $daysLeft дн.';
+    return GestureDetector(
+      onTap: onTap,
+      child: _GlassCard(
+        child: Row(
+          children: [
+            const Icon(Icons.timer_outlined, color: AppColors.accent),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Тарифы загружаются с сервера — выберите заранее',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right_rounded, color: AppColors.textSecondary),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PaywallBanner extends StatelessWidget {
+  final VoidCallback onTap;
+  const _PaywallBanner({required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -975,11 +1282,13 @@ class _SubscriptionBanner extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Подписка не активна',
+                  Text('Пробный период закончился',
                       style: Theme.of(context).textTheme.titleMedium),
                   const SizedBox(height: 4),
-                  Text('Оформите подписку, чтобы подключиться к VPN',
-                      style: Theme.of(context).textTheme.bodySmall),
+                  Text(
+                    'Выберите тариф, чтобы продолжить пользоваться StreamPass.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ],
               ),
             ),
@@ -1007,20 +1316,22 @@ class _RelayCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final title = loading
-        ? 'Ищем лучший relay'
-        : relay?.displayRegion ?? 'Relay не найден';
-    final subtitle = relay == null
-        ? 'Проверьте backend и список серверов'
-        : relay!.healthy
-            ? relay!.id
-            : 'Резервный · ${relay!.id}';
+        ? 'Ищем сервер'
+        : relay?.displayRegion ?? 'Сервер не найден';
+    final subtitle = loading
+        ? 'Загружаем список серверов'
+        : relay == null
+            ? 'Откройте список серверов, чтобы проверить доступность'
+            : relay!.healthy
+                ? relay!.id
+                : 'Резервный · ${relay!.id}';
 
     return GestureDetector(
       onTap: onTap,
       child: _GlassCard(
         child: Row(
           children: [
-            _FlagBadge(region: relay?.region),
+            const Icon(Icons.dns_outlined, size: 26),
             const SizedBox(width: 14),
             Expanded(
               child: Column(
@@ -1055,12 +1366,10 @@ class _RelayCard extends StatelessWidget {
 }
 
 class _RouteCard extends StatelessWidget {
-  final ConnState state;
   final bool autoMode;
   final ValueChanged<bool> onAutoModeChanged;
 
   const _RouteCard({
-    required this.state,
     required this.autoMode,
     required this.onAutoModeChanged,
   });
@@ -1070,35 +1379,19 @@ class _RouteCard extends StatelessWidget {
     return _GlassCard(
       child: Row(
         children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              gradient: AppColors.orbGradient,
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: [
-                BoxShadow(
-                  color: AppColors.violet.withOpacity(0.32),
-                  blurRadius: 20,
-                ),
-              ],
-            ),
-            child: const Icon(Icons.hub_rounded, color: Colors.white),
-          ),
+          const Icon(Icons.hub_outlined, size: 26),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  state == ConnState.connected
-                      ? 'Маршрут оптимален'
-                      : 'Автоматический маршрут',
+                  'Маршрут',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'DIRECT для локальных сервисов, RELAY для зарубежных',
+                  autoMode ? 'Автоматический' : 'Автомаршрутизация выключена',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
@@ -1115,111 +1408,131 @@ class _RouteCard extends StatelessWidget {
   }
 }
 
-class _GlassCard extends StatelessWidget {
+class _GlassCard extends StatefulWidget {
   final Widget child;
 
   const _GlassCard({required this.child});
 
   @override
-  Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: AppColors.surface.withOpacity(0.78),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: Colors.white.withOpacity(0.08)),
-        boxShadow: [
-          BoxShadow(
-            color: AppColors.cyan.withOpacity(0.08),
-            blurRadius: 24,
-            offset: const Offset(0, 14),
-          ),
-        ],
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: child,
-      ),
-    );
-  }
+  State<_GlassCard> createState() => _GlassCardState();
 }
 
-class _FlagBadge extends StatelessWidget {
-  final String? region;
+class _GlassCardState extends State<_GlassCard> with SingleTickerProviderStateMixin {
+  late final _shine = AnimationController(vsync: this, duration: const Duration(seconds: 8));
 
-  const _FlagBadge({required this.region});
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _shine.stop();
+    } else if (!_shine.isAnimating) {
+      _shine.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _shine.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final flag = _flagLabel(region);
-
-    return Container(
-      width: 48,
-      height: 48,
-      alignment: Alignment.center,
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final tint = dark ? Colors.white : Colors.black;
+    final radius = BorderRadius.circular(18);
+    return DecoratedBox(
       decoration: BoxDecoration(
-        color: Colors.black.withOpacity(0.35),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.white.withOpacity(0.08)),
+        borderRadius: radius,
+        boxShadow: [
+          BoxShadow(color: Colors.black.withOpacity(dark ? .35 : .10),
+              blurRadius: 24, spreadRadius: -9, offset: const Offset(0, 12)),
+        ],
       ),
-      child: Text(
-        flag,
-        style: Theme.of(context).textTheme.titleMedium?.copyWith(fontSize: 13),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: radius,
+              border: Border.all(color: tint.withOpacity(.23)),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft, end: Alignment.bottomRight,
+                stops: const [0, .46, 1],
+                colors: [
+                  tint.withOpacity(.19),
+                  tint.withOpacity(.09),
+                  tint.withOpacity(.045),
+                ],
+              ),
+            ),
+            child: Material(
+              color: Colors.transparent,
+              child: Stack(
+                children: [
+                  Padding(padding: const EdgeInsets.all(16), child: widget.child),
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: AnimatedBuilder(
+                        animation: _shine,
+                        builder: (context, _) {
+                          final x = 2.4 - Curves.easeInOut.transform(_shine.value) * 4.8;
+                          return DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment(x - .38, -1),
+                                end: Alignment(x + .38, 1),
+                                colors: [Colors.transparent, tint.withOpacity(.13), Colors.transparent],
+                              ),
+                              border: Border(top: BorderSide(color: tint.withOpacity(.20))),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
-
-  String _flagLabel(String? region) => regionFlag(region);
 }
 
 class _AmbientBackground extends StatelessWidget {
-  const _AmbientBackground();
+  const _AmbientBackground({required this.state});
+
+  final ConnState state;
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        const DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Color(0xFF020612), Color(0xFF07111F)],
-            ),
-          ),
-          child: SizedBox.expand(),
-        ),
-        Positioned(
-          top: -150,
-          right: -130,
-          child: _GlowOrb(color: AppColors.violet.withOpacity(0.28), size: 320),
-        ),
-        Positioned(
-          bottom: 160,
-          left: -170,
-          child: _GlowOrb(color: AppColors.cyan.withOpacity(0.18), size: 300),
-        ),
-      ],
-    );
-  }
-}
-
-class _GlowOrb extends StatelessWidget {
-  final Color color;
-  final double size;
-
-  const _GlowOrb({required this.color, required this.size});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final glow = switch (state) {
+      ConnState.connecting => const Color(0xFF63301C),
+      ConnState.connected => const Color(0xFF174C3A),
+      _ => const Color(0xFF2E2E30),
+    };
+    return AnimatedContainer(
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 900),
+      curve: Curves.easeInOutCubic,
       decoration: BoxDecoration(
-        shape: BoxShape.circle,
         gradient: RadialGradient(
-          colors: [color, color.withOpacity(0)],
+          center: const Alignment(.28, -.14),
+          radius: .85,
+          stops: const [0, .58, 1],
+          colors: dark
+              ? [glow, const Color(0xFF1F1F21), theme.scaffoldBackgroundColor]
+              : [Color.alphaBlend(glow.withOpacity(.10), theme.scaffoldBackgroundColor),
+                  theme.scaffoldBackgroundColor, theme.scaffoldBackgroundColor],
         ),
       ),
+      child: const SizedBox.expand(),
     );
   }
 }

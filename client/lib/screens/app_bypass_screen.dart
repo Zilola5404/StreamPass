@@ -143,7 +143,7 @@ class _AppBypassScreenState extends State<AppBypassScreen> {
                     final checked = _selected.contains(app.packageName);
                     return CheckboxListTile(
                       value: checked,
-                      activeColor: AppColors.cyan,
+                      activeColor: AppColors.accent,
                       title: Text(app.label),
                       subtitle: Text(
                         app.packageName,

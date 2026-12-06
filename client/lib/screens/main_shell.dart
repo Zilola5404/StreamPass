@@ -1,14 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 
 import '../services/auth_service.dart';
 import '../services/streampass_api.dart';
-import '../theme/app_theme.dart';
+
 import '../widgets/app_bottom_nav.dart';
 import '../layout/adaptive.dart';
 import 'home_screen.dart';
 import 'servers_screen.dart';
 import 'settings_screen.dart';
 import 'statistics_screen.dart';
+import 'subscription_screen.dart';
 
 /// Root authenticated shell with persistent bottom navigation (all tabs).
 class MainShell extends StatefulWidget {
@@ -27,12 +29,16 @@ class MainShell extends StatefulWidget {
 
 class _MainShellState extends State<MainShell> {
   int _index = 0;
+  bool _openedPlans = false;
   final _homeKey = GlobalKey<HomeScreenState>();
   final _statsKey = GlobalKey<StatisticsScreenState>();
 
   void _goToTab(int index) {
     if (index == _index) return;
-    setState(() => _index = index);
+    setState(() {
+      _index = index;
+      if (index == 4) _openedPlans = true;
+    });
     _afterTab(index);
   }
 
@@ -46,7 +52,8 @@ class _MainShellState extends State<MainShell> {
 
   @override
   Widget build(BuildContext context) {
-    final wide = isWideLayout(context);
+    final wide = defaultTargetPlatform == TargetPlatform.windows ||
+        (defaultTargetPlatform != TargetPlatform.android && isWideLayout(context));
     final stack = IndexedStack(
       index: _index,
       sizing: StackFit.expand,
@@ -69,11 +76,19 @@ class _MainShellState extends State<MainShell> {
           api: widget.api,
           authService: widget.authService,
         ),
+        if (_openedPlans)
+          SubscriptionScreen(
+            api: widget.api,
+            embedded: true,
+            onUseAccess: () => _goToTab(0),
+          )
+        else
+          const SizedBox.shrink(),
       ],
     );
 
     return Scaffold(
-      backgroundColor: AppColors.bg,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: wide
           ? Row(
               children: [

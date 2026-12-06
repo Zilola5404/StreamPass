@@ -176,28 +176,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: const Text('Автозапуск'),
                 subtitle: const Text('Запускать StreamPass при включении устройства'),
                 value: _settings.autostart,
-                activeColor: AppColors.cyan,
+                activeColor: AppColors.accent,
                 onChanged: _updateAutostart,
               ),
               SwitchListTile(
                 title: const Text('Автоподключение'),
                 subtitle: const Text('Подключаться автоматически при запуске приложения'),
                 value: _settings.autoConnect,
-                activeColor: AppColors.cyan,
+                activeColor: AppColors.accent,
                 onChanged: _updateAutoConnect,
               ),
               SwitchListTile(
                 title: const Text('Автовыбор Relay'),
                 subtitle: const Text('Выбирать сервер автоматически по RTT и нагрузке'),
                 value: _settings.autoSelectRelay,
-                activeColor: AppColors.cyan,
+                activeColor: AppColors.accent,
                 onChanged: _updateAutoRelay,
               ),
               SwitchListTile(
                 title: const Text('Диагностика трафика'),
                 subtitle: const Text('Отправлять маршруты/задержки на сервер (без URL страниц)'),
                 value: _settings.diagnosticsEnabled,
-                activeColor: AppColors.cyan,
+                activeColor: AppColors.accent,
                 onChanged: (v) async {
                   await _service.setDiagnosticsEnabled(v);
                   setState(() => _settings = _settings.copyWith(diagnosticsEnabled: v));
@@ -287,7 +287,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: const Text('Уведомления о сбоях'),
                 subtitle: const Text('Системное уведомление при обрыве соединения'),
                 value: _settings.failureNotifications,
-                activeColor: AppColors.cyan,
+                activeColor: AppColors.accent,
                 onChanged: (v) async {
                   await _service.setFailureNotifications(v);
                   setState(() => _settings = _settings.copyWith(failureNotifications: v));

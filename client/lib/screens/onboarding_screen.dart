@@ -3,8 +3,7 @@ import '../theme/app_theme.dart';
 import '../services/auth_service.dart';
 import '../services/streampass_api.dart';
 import '../widgets/password_field.dart';
-import 'home_screen.dart';
-import 'forgot_password_screen.dart';
+import 'main_shell.dart';
 import 'legal_document_screen.dart';
 
 class OnboardingScreen extends StatefulWidget {
@@ -23,6 +22,7 @@ class OnboardingScreen extends StatefulWidget {
 class _OnboardingScreenState extends State<OnboardingScreen> {
   final _emailCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
+  final _referralCtrl = TextEditingController();
   bool _isRegisterMode = false;
   bool _loading = false;
   String? _error;
@@ -34,7 +34,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     });
 
     final result = _isRegisterMode
-        ? await widget.authService.register(_emailCtrl.text.trim(), _passCtrl.text)
+        ? await widget.authService.register(_emailCtrl.text.trim(), _passCtrl.text, referralCode: _referralCtrl.text.trim())
         : await widget.authService.login(_emailCtrl.text.trim(), _passCtrl.text);
 
     if (!mounted) return;
@@ -43,7 +43,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     if (result.success) {
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
-          builder: (_) => HomeScreen(api: widget.api, authService: widget.authService),
+          builder: (_) => MainShell(api: widget.api, authService: widget.authService),
         ),
       );
     } else {
@@ -55,6 +55,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   void dispose() {
     _emailCtrl.dispose();
     _passCtrl.dispose();
+    _referralCtrl.dispose();
     super.dispose();
   }
 
@@ -107,6 +108,18 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   if (!_loading) _submit();
                 },
               ),
+              if (_isRegisterMode) ...[
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _referralCtrl,
+                  autocorrect: false,
+                  maxLength: 64,
+                  decoration: const InputDecoration(
+                    labelText: 'Код приглашения (необязательно)',
+                    counterText: '',
+                  ),
+                ),
+              ],
               if (_error != null) ...[
                 const SizedBox(height: 12),
                 Container(
@@ -146,9 +159,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     onPressed: () {
                       Navigator.of(context).push(
                         MaterialPageRoute(
-                          builder: (_) => ForgotPasswordScreen(
-                            authService: widget.authService,
-                          ),
+                          builder: (_) => LegalDocumentScreen.passwordSupport(),
                         ),
                       );
                     },
@@ -187,6 +198,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       ),
                     );
                   },
+                  onRefund: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => LegalDocumentScreen.refund(),
+                      ),
+                    );
+                  },
                 ),
               ],
               const Spacer(flex: 2),
@@ -203,8 +221,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 class _LegalAcceptLine extends StatelessWidget {
   final VoidCallback onTerms;
   final VoidCallback onPrivacy;
+  final VoidCallback onRefund;
 
-  const _LegalAcceptLine({required this.onTerms, required this.onPrivacy});
+  const _LegalAcceptLine({
+    required this.onTerms,
+    required this.onPrivacy,
+    required this.onRefund,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -214,7 +237,7 @@ class _LegalAcceptLine extends StatelessWidget {
       height: 1.35,
     );
     const link = TextStyle(
-      color: AppColors.cyan,
+      color: AppColors.accent,
       fontSize: 12,
       height: 1.35,
       decoration: TextDecoration.underline,
@@ -232,13 +255,22 @@ class _LegalAcceptLine extends StatelessWidget {
               child: const Text('Условия', style: link),
             ),
           ),
-          const TextSpan(text: ' и '),
+          const TextSpan(text: ', '),
           WidgetSpan(
             alignment: PlaceholderAlignment.baseline,
             baseline: TextBaseline.alphabetic,
             child: GestureDetector(
               onTap: onPrivacy,
               child: const Text('Политику конфиденциальности', style: link),
+            ),
+          ),
+          const TextSpan(text: ' и '),
+          WidgetSpan(
+            alignment: PlaceholderAlignment.baseline,
+            baseline: TextBaseline.alphabetic,
+            child: GestureDetector(
+              onTap: onRefund,
+              child: const Text('правила подписки/возвратов', style: link),
             ),
           ),
           const TextSpan(text: '.'),

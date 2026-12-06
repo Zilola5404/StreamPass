@@ -3,7 +3,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
-import 'auth_errors.dart';
+import 'api_timeouts.dart';
 import 'connection_log.dart';
 import 'device_identity.dart';
 import 'token_storage.dart';
@@ -21,10 +21,9 @@ class AuthService {
     http.Client? client,
     TokenStorage? tokenStorage,
     DeviceIdentity? deviceIdentity,
-  })  : _client = client ?? http.Client(),
+  })  : _client = client ?? TimedHttpClient(),
         _tokens = tokenStorage ?? TokenStorage.secure(),
         _device = deviceIdentity ?? DeviceIdentity(storage: tokenStorage);
-
   static final _log = ConnectionLog.instance;
 
   String get apiBaseUrl => baseUrl.endsWith('/api/v1') ? baseUrl : '$baseUrl/api/v1';
@@ -157,7 +156,7 @@ class AuthService {
     }
   }
 
-  Future<AuthResult> register(String email, String password) async {
+  Future<AuthResult> register(String email, String password, {String referralCode = ''}) async {
     try {
       final deviceId = await _device.deviceId();
       final deviceName = await _device.deviceName();
@@ -167,6 +166,7 @@ class AuthService {
         body: jsonEncode({
           'email': email,
           'password': password,
+          if (referralCode.isNotEmpty) 'referral_code': referralCode,
           'device_id': deviceId,
           'device_name': deviceName,
         }),

@@ -1,19 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/streampass_api.dart';
 import '../theme/app_theme.dart';
 
-/// E06 — статус, тарифы, оплата, история (BL-048).
+/// E06 / BILLING-001 — статус, Plan Catalog с Backend, оплата, история.
 class SubscriptionScreen extends StatefulWidget {
   final StreamPassApi api;
-  const SubscriptionScreen({super.key, required this.api});
-
-  static const fallbackStarsPlans = [
-    PlanInfo(code: 'month', title: '1 месяц', amountRub: 499, periodDays: 30, currency: 'XTR'),
-    PlanInfo(code: 'quarter', title: '3 месяца', amountRub: 1299, periodDays: 90, currency: 'XTR'),
-    PlanInfo(code: 'year', title: '12 месяцев', amountRub: 3999, periodDays: 365, currency: 'XTR'),
-  ];
+  final VoidCallback? onUseAccess;
+  final bool embedded;
+  const SubscriptionScreen(
+      {super.key, required this.api, this.onUseAccess, this.embedded = false});
 
   @override
   State<SubscriptionScreen> createState() => _SubscriptionScreenState();
@@ -24,8 +22,12 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
   SubscriptionInfo? _info;
   List<PlanInfo> _plans = const [];
   List<PaymentRecord> _payments = const [];
-  String _selectedPlan = 'month';
-  bool _loading = true;
+  String _selectedPlan = 'personal_basic';
+  bool _loadingStatus = true;
+  bool _loadingPlans = true;
+  bool _loadingPayments = true;
+  bool _paymentsFailed = false;
+  int _loadGeneration = 0;
   bool _payLoading = false;
   bool _awaitingPaymentReturn = false;
   String? _error;
@@ -54,50 +56,82 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
   }
 
   Future<void> _load() async {
+    final generation = ++_loadGeneration;
     setState(() {
-      _loading = true;
+      _loadingStatus = true;
+      _loadingPlans = true;
+      _loadingPayments = true;
+      _paymentsFailed = false;
       _error = null;
     });
+
+    await Future.wait([
+      _loadSection(
+        generation,
+        widget.api.fetchSubscription,
+        (info) => _info = info,
+        () => _error = 'Не удалось загрузить статус подписки',
+        () => _loadingStatus = false,
+      ),
+      _loadSection(
+        generation,
+        widget.api.fetchPlans,
+        (plans) {
+          _plans = plans;
+          if (plans.isNotEmpty && !plans.any((p) => p.code == _selectedPlan)) {
+            _selectedPlan = plans.first.code;
+          }
+        },
+        () => _plans = const [],
+        () => _loadingPlans = false,
+      ),
+      _loadSection(
+        generation,
+        widget.api.fetchPayments,
+        (payments) => _payments = payments,
+        () => _paymentsFailed = true,
+        () => _loadingPayments = false,
+      ),
+    ]);
+  }
+
+  Future<void> _loadSection<T>(
+    int generation,
+    Future<T> Function() fetch,
+    void Function(T) apply,
+    VoidCallback onFailure,
+    VoidCallback onComplete,
+  ) async {
+    late final VoidCallback update;
     try {
-      final info = await widget.api.fetchSubscription();
-      List<PlanInfo> plans = const [];
-      List<PaymentRecord> payments = const [];
-      try {
-        plans = await widget.api.fetchPlans();
-      } catch (_) {}
-      if (plans.isEmpty) {
-        plans = SubscriptionScreen.fallbackStarsPlans;
-      }
-      try {
-        payments = await widget.api.fetchPayments();
-      } catch (_) {}
-      if (!mounted) return;
-      setState(() {
-        _info = info;
-        _plans = plans;
-        _payments = payments;
-        if (_plans.isNotEmpty &&
-            !_plans.any((p) => p.code == _selectedPlan)) {
-          _selectedPlan = _plans.first.code;
-        }
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = 'Не удалось загрузить статус подписки';
-        _loading = false;
-      });
+      final result = await fetch();
+      update = () => apply(result);
+    } catch (_) {
+      update = onFailure;
     }
+    if (!mounted || generation != _loadGeneration) return;
+    setState(() {
+      update();
+      onComplete();
+    });
   }
 
   Future<void> _pay() async {
+    if (_payLoading) return;
+    if (_plans.isEmpty) {
+      setState(() =>
+          _error = 'Тарифы недоступны. Обновите экран и попробуйте снова.');
+      return;
+    }
     setState(() {
       _payLoading = true;
       _error = null;
     });
     try {
-      final url = await widget.api.createPayment(planCode: _selectedPlan);
+      final plan = _selectedPlan;
+      final orderId = await widget.api.createOrder(plan);
+      final url =
+          await widget.api.createPayment(planCode: plan, orderId: orderId);
       final uri = Uri.parse(url);
       final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!opened) throw Exception('launch failed');
@@ -114,48 +148,11 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
       }
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = 'Не удалось открыть страницу оплаты. Попробуйте позже');
+      setState(() => _error = e is ApiException && e.statusCode == 409
+          ? 'Заказ уже обрабатывается. Обновите историю платежей.'
+          : 'Не удалось открыть страницу оплаты. Проверьте историю и попробуйте снова.');
     } finally {
       if (mounted) setState(() => _payLoading = false);
-    }
-  }
-
-  Future<void> _cancel() async {
-    final until = _info?.activeUntil;
-    final untilText = until != null
-        ? 'Доступ сохранится до ${_fmtDate(until)}.'
-        : 'Доступ сохранится до конца оплаченного периода.';
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        title: const Text('Отменить подписку?'),
-        content: Text('Отменить автопродление? $untilText'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Не отменять'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Отменить', style: TextStyle(color: AppColors.danger)),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-
-    try {
-      await widget.api.cancelSubscription();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(untilText)),
-        );
-      }
-      await _load();
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _error = 'Не удалось отменить подписку');
     }
   }
 
@@ -180,164 +177,601 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
   }
 
   String _paymentAmountLabel(PaymentRecord p) {
-    if (p.amountRub == 499 || p.amountRub == 1299 || p.amountRub == 3999) {
-      return '${p.amountRub} ⭐';
-    }
     if (_plans.isNotEmpty && _plans.first.currency == 'XTR') {
       return '${p.amountRub} ⭐';
     }
     return '${p.amountRub} ₽';
   }
 
+  String get _payButtonLabel {
+    if (_loadingPlans) return 'Загружаем тарифы…';
+    if (_plans.isEmpty) return 'Оплата недоступна';
+    if (_plans.every((p) => p.currency == 'XTR')) {
+      return 'Оплатить через Telegram';
+    }
+    return 'Перейти к оплате';
+  }
+
+  Future<void> _showReferral() async {
+    final code = _info?.referralCode ?? '';
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Приведи друга'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+                'Друг вводит твой код при регистрации. После его первой успешной оплаты ты получишь 3 дня доступа.'),
+            const SizedBox(height: 12),
+            if (code.isEmpty)
+              const Text('Код пока недоступен. Обнови экран подписки.')
+            else
+              SelectableText(code),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Закрыть'),
+          ),
+          if (code.isNotEmpty)
+            TextButton(
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: code));
+                if (!dialogContext.mounted) return;
+                Navigator.pop(dialogContext);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Код приглашения скопирован')),
+                  );
+                }
+              },
+              child: const Text('Скопировать код'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showPlanDetails(String title, String detail) =>
+      showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(title),
+          content: Text(
+              '$detail. Оплата станет доступна после загрузки этого тарифа из каталога.'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Закрыть')),
+            TextButton(
+              onPressed: () {
+                Navigator.pop(context);
+                _load();
+              },
+              child: const Text('Обновить тарифы'),
+            ),
+          ],
+        ),
+      );
+
+  Widget _buildPaidPlan(PlanInfo plan, {String? title, bool wide = false}) {
+    final selected = plan.code == _selectedPlan;
+    final monthly = _plans
+        .where((p) =>
+            p.periodDays == 30 &&
+            p.currency == plan.currency &&
+            p.maxDevices == plan.maxDevices &&
+            p.maxUsers == plan.maxUsers &&
+            p.amountRub > 0)
+        .firstOrNull;
+    final comparison =
+        plan.periodDays == 365 && monthly != null ? monthly.amountRub * 12 : 0;
+    final discount = comparison > plan.amountRub && plan.amountRub > 0
+        ? ((comparison - plan.amountRub) * 100 ~/ comparison)
+        : 0;
+    return _PlanCard(
+      icon: Icons.calendar_today_outlined,
+      title: title ?? plan.title,
+      detail: plan.description.isNotEmpty
+          ? plan.description
+          : switch (plan.periodDays) {
+              1 => 'Максимальная гибкость',
+              30 => 'Выгодно и удобно',
+              365 => 'Доступ на весь год',
+              _ => '${plan.periodDays} дн.',
+            },
+      trailing: '${plan.priceLabel} / ${switch (plan.periodDays) {
+        1 => 'день',
+        30 => 'мес.',
+        365 => 'год',
+        _ => '${plan.periodDays} дн.',
+      }}',
+      badge: discount > 0
+          ? '−$discount%'
+          : title == 'На месяц'
+              ? 'Популярный'
+              : null,
+      widePlan: wide,
+      paidPlan: true,
+      selected: selected,
+      onTap:
+          _payLoading ? null : () => setState(() => _selectedPlan = plan.code),
+    );
+  }
+
+  void _useTrial() {
+    if (_info?.isActive == true) {
+      if (widget.onUseAccess != null) {
+        widget.onUseAccess!();
+      } else {
+        Navigator.maybePop(context);
+      }
+      return;
+    }
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('3 дня бесплатно'),
+        content: Text(_info?.isTrialExpired == true
+            ? 'Пробный период завершился. Выберите тариф, чтобы продолжить.'
+            : 'Пробный доступ активируется автоматически при регистрации нового аккаунта.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Понятно'))
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final trialExpired = _info?.isTrialExpired == true;
+
     return Scaffold(
       backgroundColor: AppColors.bg,
       appBar: AppBar(
-        title: const Text('Подписка'),
+        automaticallyImplyLeading: !widget.embedded,
+        title: Image.asset('assets/razgon/header.png',
+            width: 158,
+            height: 36,
+            fit: BoxFit.contain,
+            semanticLabel: 'StreamPass'),
         backgroundColor: AppColors.bg,
         foregroundColor: AppColors.textPrimary,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                padding: const EdgeInsets.all(20),
-                children: [
-                  _StatusCard(info: _info),
-                  if (_error != null) ...[
-                    const SizedBox(height: 16),
-                    Text(_error!, style: const TextStyle(color: AppColors.danger)),
-                  ],
-                  const SizedBox(height: 24),
-                  Text(
-                    _info?.isActive == true ? 'Продлить подписку' : 'Тариф',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 12),
-                  if (_plans.isEmpty)
-                    const Text(
-                      'Тарифы временно недоступны',
-                      style: TextStyle(color: AppColors.textSecondary),
-                    )
-                  else
-                    ..._plans.map((p) {
-                      final selected = p.code == _selectedPlan;
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Material(
-                          color: selected
-                              ? AppColors.cyan.withOpacity(0.12)
-                              : AppColors.surface,
-                          borderRadius: BorderRadius.circular(14),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(14),
-                            onTap: () => setState(() => _selectedPlan = p.code),
-                            child: Container(
-                              padding: const EdgeInsets.all(16),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(
-                                  color: selected
-                                      ? AppColors.cyan
-                                      : Colors.white.withOpacity(0.08),
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          p.title,
-                                          style: Theme.of(context).textTheme.titleMedium,
-                                        ),
-                                        Text(
-                                          '${p.periodDays} дн.',
-                                          style: Theme.of(context).textTheme.bodyMedium,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  Text(
-                                    p.priceLabel,
-                                    style: Theme.of(context).textTheme.titleMedium,
-                                  ),
-                                ],
-                              ),
-                            ),
+      body: RefreshIndicator(
+        onRefresh: _load,
+        child: DecoratedBox(
+          decoration: const BoxDecoration(
+            gradient: RadialGradient(
+              center: Alignment(.45, -.75),
+              radius: 1.1,
+              colors: [Color(0xFF353435), Color(0xFF161617), Color(0xFF101011)],
+            ),
+          ),
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(20),
+            children: [
+              const _SubscriptionHero(),
+              const SizedBox(height: 16),
+              _OfferBanner(
+                icon: Icons.card_giftcard_rounded,
+                title: trialExpired
+                    ? 'Пробный период завершён'
+                    : 'Попробуйте бесплатно!',
+                detail: _info?.isTrial == true && _info?.isActive == true
+                    ? 'Пробный доступ уже активен'
+                    : '3 дня полного доступа ко всем возможностям',
+                action: _info?.isActive == true
+                    ? 'К подключению'
+                    : 'Начать бесплатно',
+                onPressed: _useTrial,
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 16),
+                Text(_error!, style: const TextStyle(color: AppColors.danger)),
+              ],
+              const SizedBox(height: 24),
+              Text(
+                'Выберите подходящий тариф',
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+              const SizedBox(height: 12),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final columns = constraints.maxWidth >= 720 ? 3 : 1;
+                  final width =
+                      (constraints.maxWidth - (columns - 1) * 12) / columns;
+                  final cards = <Widget>[
+                    for (final (days, title, detail) in const [
+                      (1, 'На день', '24 часа доступа'),
+                      (30, 'На месяц', '30 дней доступа'),
+                      (365, 'На год', '365 дней доступа'),
+                    ]) ...[
+                      if (!_plans.any((plan) => plan.periodDays == days))
+                        _PlanCard(
+                          icon: Icons.calendar_today_outlined,
+                          title: title,
+                          detail: detail,
+                          trailing: _loadingPlans
+                              ? 'Уточняем цену…'
+                              : 'Оплата недоступна',
+                          onTap: () => _showPlanDetails(title, detail),
+                          widePlan: columns == 3,
+                          paidPlan: true,
+                        ),
+                      for (final plan in _plans
+                          .where((plan) => plan.periodDays == days)
+                          .take(1))
+                        _buildPaidPlan(plan, title: title, wide: columns == 3),
+                    ],
+                    for (final days in const [1, 30, 365])
+                      for (final plan
+                          in _plans.where((p) => p.periodDays == days).skip(1))
+                        _buildPaidPlan(plan, wide: columns == 3),
+                    for (final plan in _plans
+                        .where((p) => ![1, 30, 365].contains(p.periodDays)))
+                      _buildPaidPlan(plan, wide: columns == 3),
+                  ];
+                  return Wrap(
+                    spacing: 12,
+                    runSpacing: 4,
+                    children: [
+                      for (final card in cards)
+                        SizedBox(width: width, child: card),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: (_payLoading || _loadingPlans || _plans.isEmpty)
+                      ? null
+                      : _pay,
+                  child: _payLoading
+                      ? const SizedBox(
+                          height: 20,
+                          width: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: AppColors.bg,
                           ),
-                        ),
-                      );
-                    }),
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    width: double.infinity,
-                    child: ElevatedButton(
-                      onPressed: _payLoading ? null : _pay,
-                      child: _payLoading
-                          ? const SizedBox(
-                              height: 20,
-                              width: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: AppColors.bg,
-                              ),
-                            )
-                          : const Text('Оплатить через Telegram'),
+                        )
+                      : Text(_payButtonLabel),
+                ),
+              ),
+              if (_plans.isNotEmpty &&
+                  _plans.every((p) => p.currency == 'XTR')) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Счёт откроется в Telegram (Stars).',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+              const SizedBox(height: 18),
+              _OfferBanner(
+                icon: Icons.person_add_alt_1_rounded,
+                title: 'Приведи друга и получи 3 дня бесплатно!',
+                detail: 'Начислим бонус после первой успешной оплаты друга.',
+                action: 'Код приглашения',
+                onPressed: _showReferral,
+              ),
+              const SizedBox(height: 24),
+              if (_loadingStatus && _info == null)
+                const Text('Загружаем статус подписки…')
+              else if (_info != null)
+                _StatusCard(info: _info),
+              const SizedBox(height: 24),
+              Text('История платежей',
+                  style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 12),
+              if (_loadingPayments && _payments.isEmpty)
+                const Text('Загружаем историю платежей…')
+              else if (_paymentsFailed && _payments.isEmpty)
+                const Text('Не удалось загрузить историю платежей')
+              else if (_payments.isEmpty)
+                const Text(
+                  'Платежей пока нет',
+                  style: TextStyle(color: AppColors.textSecondary),
+                )
+              else
+                ..._payments.map((p) {
+                  final label = _paymentAmountLabel(p);
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('$label · ${_statusLabel(p.status)}'),
+                    subtitle: Text(
+                      p.createdAt != null ? _fmtDate(p.createdAt!) : p.id,
+                      style: const TextStyle(color: AppColors.textSecondary),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Счёт откроется в Telegram (Stars).',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  if (_info?.isActive == true) ...[
-                    const SizedBox(height: 24),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton(
-                        onPressed: _cancel,
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.danger,
-                          side: const BorderSide(color: AppColors.danger),
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(18),
-                          ),
-                        ),
-                        child: const Text('Отменить автопродление'),
-                      ),
-                    ),
+                  );
+                }),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SubscriptionHero extends StatelessWidget {
+  const _SubscriptionHero();
+
+  @override
+  Widget build(BuildContext context) {
+    const features = [
+      (Icons.bolt_rounded, 'Высокая скорость'),
+      (Icons.verified_user_outlined, 'Стабильное соединение'),
+      (Icons.devices_outlined, 'На Windows и Android'),
+    ];
+    return LayoutBuilder(builder: (context, constraints) {
+      final wide = constraints.maxWidth >= 720;
+      final content = Column(
+        crossAxisAlignment:
+            wide ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+        children: [
+          const Text('ПОДПИСКА STREAMPASS',
+              style: TextStyle(
+                  color: AppColors.accent,
+                  letterSpacing: 3,
+                  fontWeight: FontWeight.w800)),
+          const SizedBox(height: 8),
+          Text('Быстрый и стабильный доступ без ограничений',
+              textAlign: wide ? TextAlign.start : TextAlign.center,
+              style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                  fontSize: wide ? 34 : 24,
+                  fontWeight: FontWeight.w800,
+                  height: 1.1,
+                  color: AppColors.textPrimary)),
+          const SizedBox(height: 18),
+          Row(children: [
+            for (final (icon, label) in features)
+              Expanded(
+                  child: Container(
+                margin: const EdgeInsets.symmetric(horizontal: 3),
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0x0BFFFFFF),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0x1AFFFFFF)),
+                ),
+                child: Column(children: [
+                  Icon(icon, color: AppColors.accent, size: 25),
+                  const SizedBox(height: 6),
+                  Text(label,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          fontSize: 12, color: AppColors.textPrimary)),
+                ]),
+              )),
+          ]),
+        ],
+      );
+      if (!wide) return content;
+      return Row(children: [
+        Expanded(flex: 2, child: content),
+        Expanded(
+            child: Image.asset('assets/razgon/logo.webp',
+                height: 208, excludeFromSemantics: true)),
+      ]);
+    });
+  }
+}
+
+class _OfferBanner extends StatelessWidget {
+  const _OfferBanner(
+      {required this.icon,
+      required this.title,
+      required this.detail,
+      required this.action,
+      required this.onPressed});
+  final IconData icon;
+  final String title, detail, action;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final wide = constraints.maxWidth >= 650;
+      return Material(
+        color: Colors.transparent,
+        child: Ink(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: const Color(0xAAFF7628)),
+            gradient: const RadialGradient(
+              center: Alignment(.45, 1.45),
+              radius: 1.28,
+              colors: [Color(0xFF71320D), Color(0xFF302218), Color(0xFF211F1E)],
+            ),
+          ),
+          child: InkWell(
+            onTap: onPressed,
+            borderRadius: BorderRadius.circular(18),
+            child: Padding(
+              padding: const EdgeInsets.all(15),
+              child: Row(children: [
+                Icon(icon, color: AppColors.accent, size: wide ? 45 : 33),
+                const SizedBox(width: 12),
+                Expanded(
+                    child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title,
+                        style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800)),
+                    Text(detail,
+                        style: const TextStyle(
+                            color: AppColors.textSecondary, fontSize: 13)),
                   ],
-                  const SizedBox(height: 32),
-                  Text('История платежей', style: Theme.of(context).textTheme.titleMedium),
-                  const SizedBox(height: 12),
-                  if (_payments.isEmpty)
-                    const Text(
-                      'Платежей пока нет',
-                      style: TextStyle(color: AppColors.textSecondary),
-                    )
-                  else
-                    ..._payments.map((p) {
-                      final label = _paymentAmountLabel(p);
-                      return ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text('$label · ${_statusLabel(p.status)}'),
-                        subtitle: Text(
-                          p.createdAt != null ? _fmtDate(p.createdAt!) : p.id,
-                          style: const TextStyle(color: AppColors.textSecondary),
-                        ),
-                      );
-                    }),
+                )),
+                if (wide) ...[
+                  const SizedBox(width: 12),
+                  ElevatedButton(onPressed: onPressed, child: Text(action)),
+                ] else
+                  const Icon(Icons.chevron_right, color: AppColors.textPrimary),
+              ]),
+            ),
+          ),
+        ),
+      );
+    });
+  }
+}
+
+class _PlanCard extends StatelessWidget {
+  const _PlanCard(
+      {required this.icon,
+      required this.title,
+      required this.detail,
+      this.trailing,
+      this.badge,
+      this.selected = false,
+      this.onTap,
+      this.widePlan = false,
+      this.paidPlan = false});
+  final IconData icon;
+  final String title, detail;
+  final String? trailing, badge;
+  final bool selected, widePlan, paidPlan;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(18);
+    final featured = selected || badge == 'Популярный';
+    final price = Text(trailing ?? '',
+        textAlign: widePlan ? TextAlign.start : TextAlign.end,
+        style: TextStyle(
+            color: AppColors.textPrimary,
+            fontWeight: FontWeight.w800,
+            fontSize: widePlan ? 21 : 13));
+    final heading = Row(children: [
+      Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+            color: const Color(0x24FF7628),
+            borderRadius: BorderRadius.circular(10)),
+        child: Icon(icon, color: AppColors.accent, size: 22),
+      ),
+      const SizedBox(width: 9),
+      Expanded(
+          child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (badge != null)
+            Text(badge!,
+                style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: badge!.startsWith('−')
+                        ? AppColors.green
+                        : AppColors.accent)),
+          Text(title,
+              style: const TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800)),
+          Text(detail,
+              style: const TextStyle(
+                  color: AppColors.textSecondary, fontSize: 12)),
+        ],
+      )),
+    ]);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: AnimatedContainer(
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          border: Border.all(
+              color: featured ? AppColors.accent : const Color(0x42FFFFFF)),
+          gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: featured
+                  ? const [Color(0xFF503019), Color(0xFF1C1816)]
+                  : const [Color(0xFF303031), Color(0xFF1C1C1D)]),
+          boxShadow: featured
+              ? const [
+                  BoxShadow(
+                      color: Color(0x48FF6B12),
+                      blurRadius: 16,
+                      spreadRadius: -4),
+                ]
+              : const [
+                  BoxShadow(
+                      color: Color(0x50000000),
+                      blurRadius: 12,
+                      offset: Offset(0, 6))
                 ],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: Semantics(
+            selected: paidPlan ? selected : null,
+            child: InkWell(
+              borderRadius: radius,
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.all(13),
+                child: widePlan
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          heading,
+                          const SizedBox(height: 13),
+                          price,
+                          const SizedBox(height: 11),
+                          OutlinedButton(
+                            onPressed: onTap,
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: selected
+                                  ? AppColors.bg
+                                  : AppColors.textPrimary,
+                              backgroundColor: selected
+                                  ? AppColors.accent
+                                  : const Color(0x12FFFFFF),
+                            ),
+                            child: Text(selected ? '✓ Выбран' : 'Выбрать'),
+                          ),
+                        ],
+                      )
+                    : Row(children: [
+                        Expanded(child: heading),
+                        if (trailing != null) ...[
+                          const SizedBox(width: 8),
+                          Flexible(child: price),
+                        ],
+                        if (onTap != null)
+                          Icon(
+                              selected
+                                  ? Icons.check_rounded
+                                  : Icons.chevron_right_rounded,
+                              color: selected
+                                  ? AppColors.accent
+                                  : AppColors.textPrimary),
+                      ]),
               ),
             ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -350,6 +784,18 @@ class _StatusCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final active = info?.isActive ?? false;
     final until = info?.activeUntil;
+    final status = (info?.status ?? '').toUpperCase();
+
+    String title;
+    if (status == 'TRIAL') {
+      title = 'Пробный период';
+    } else if (status == 'CANCELED' && active) {
+      title = 'Подписка отменена';
+    } else if (active) {
+      title = 'Подписка активна';
+    } else {
+      title = 'Подписка не активна';
+    }
 
     return Container(
       width: double.infinity,
@@ -367,10 +813,7 @@ class _StatusCard extends StatelessWidget {
               Icon(Icons.workspace_premium_rounded,
                   color: active ? AppColors.amber : AppColors.textSecondary),
               const SizedBox(width: 10),
-              Text(
-                active ? 'Premium активна' : 'Подписка не активна',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
+              Text(title, style: Theme.of(context).textTheme.titleMedium),
             ],
           ),
           if (active && until != null) ...[
@@ -383,7 +826,7 @@ class _StatusCard extends StatelessWidget {
           if (!active) ...[
             const SizedBox(height: 10),
             Text(
-              'Оформите подписку, чтобы подключаться к relay-серверам StreamPass.',
+              'Выберите тариф, чтобы продолжить пользоваться StreamPass.',
               style: Theme.of(context).textTheme.bodyMedium,
             ),
           ],

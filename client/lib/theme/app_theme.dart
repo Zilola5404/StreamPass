@@ -1,121 +1,67 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 class AppColors {
-  static const bg = Color(0xFF020612);
-  static const surface = Color(0xFF07111F);
-  static const surfaceAlt = Color(0xFF0D1A2B);
-  static const cyan = Color(0xFF00E5FF);
-  static const blue = Color(0xFF3B82F6);
-  static const violet = Color(0xFF7C3AED);
-  static const magenta = Color(0xFFD946EF);
-  static const green = Color(0xFF00FF9C);
-  static const amber = Color(0xFFFFB020);
-  static const danger = Color(0xFFFF5A6E);
-  static const textPrimary = Color(0xFFF8FAFC);
-  static const textSecondary = Color(0xFF94A3B8);
+  static const bg = Color(0xFF181819);
+  static const surface = Color(0xFF232324);
+  static const surfaceAlt = Color(0xFF2E2E30);
+  static const accent = Color(0xFFFF5A1F);
+  static const blue = Color(0xFF6D9BCB);
+  static const violet = Color(0xFF747EA2);
+  static const magenta = Color(0xFFA88CA3);
+  static const green = Color(0xFF7DDBB3);
+  static const amber = Color(0xFFFFC475);
+  static const danger = Color(0xFFFF8B92);
+  static const textPrimary = Color(0xFFF6F2EE);
+  static const textSecondary = Color(0xFFBDB8B4);
 
   static const orbGradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [cyan, blue, violet, magenta],
+    colors: [accent, Color(0xFFDA510C), Color(0xFF792700)],
   );
 }
 
-ThemeData buildAppTheme() {
-  final base = ThemeData.dark();
-  return base.copyWith(
-    scaffoldBackgroundColor: AppColors.bg,
-    colorScheme: base.colorScheme.copyWith(
-      primary: AppColors.cyan,
-      secondary: AppColors.violet,
-      surface: AppColors.surface,
-      error: AppColors.danger,
-    ),
-    appBarTheme: const AppBarTheme(
-      backgroundColor: AppColors.bg,
-      foregroundColor: AppColors.textPrimary,
-      elevation: 0,
-      scrolledUnderElevation: 0,
-      surfaceTintColor: Colors.transparent,
-    ),
-    inputDecorationTheme: InputDecorationTheme(
-      filled: true,
-      fillColor: AppColors.surface,
-      contentPadding:
-          const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(18),
-        borderSide: BorderSide.none,
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(18),
-        borderSide: const BorderSide(color: AppColors.cyan, width: 1.4),
-      ),
-      hintStyle: GoogleFonts.inter(color: AppColors.textSecondary),
-    ),
-    elevatedButtonTheme: ElevatedButtonThemeData(
-      style: ElevatedButton.styleFrom(
-        backgroundColor: AppColors.cyan,
-        foregroundColor: AppColors.bg,
-        padding: const EdgeInsets.symmetric(vertical: 16),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-        ),
-        textStyle: GoogleFonts.spaceGrotesk(
-          fontSize: 16,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    ),
-    textTheme: GoogleFonts.interTextTheme(base.textTheme).copyWith(
-      displayLarge: GoogleFonts.spaceGrotesk(
-        fontSize: 40,
-        fontWeight: FontWeight.w700,
-        color: AppColors.textPrimary,
-      ),
-      headlineSmall: GoogleFonts.spaceGrotesk(
-        fontSize: 26,
-        fontWeight: FontWeight.w600,
-        color: AppColors.textPrimary,
-      ),
-      titleMedium: GoogleFonts.spaceGrotesk(
-        fontSize: 18,
-        fontWeight: FontWeight.w700,
-        color: AppColors.textPrimary,
-      ),
-      bodyMedium: GoogleFonts.inter(
-        fontSize: 14,
-        color: AppColors.textSecondary,
-      ),
-      bodySmall: GoogleFonts.inter(
-        fontSize: 12,
-        color: AppColors.textSecondary,
-      ),
-    ),
-  );
-}
+ThemeData buildAppTheme() => _buildTheme(Brightness.dark);
 
-/// Light theme for BL-052. Brand accents stay cyan; surfaces lighten.
-/// Many screens still hard-code [AppColors] dark tokens — that is OK for MVP.
-ThemeData buildLightAppTheme() {
-  final base = ThemeData.light();
-  const bg = Color(0xFFF4F7FB);
-  const surface = Color(0xFFFFFFFF);
-  const textPrimary = Color(0xFF0F172A);
-  const textSecondary = Color(0xFF64748B);
+ThemeData buildLightAppTheme() => _buildTheme(Brightness.light);
+
+ThemeData _buildTheme(Brightness brightness) {
+  final dark = brightness == Brightness.dark;
+  final background = dark ? AppColors.bg : const Color(0xFFF6F2EE);
+  final surface = dark ? AppColors.surface : const Color(0xFFFFFCF7);
+  final foreground = dark ? AppColors.textPrimary : const Color(0xFF211D19);
+  final muted = dark ? AppColors.textSecondary : const Color(0xFF59544E);
+  final primary = dark ? AppColors.accent : const Color(0xFFAD3C08);
+  final onPrimary = dark ? AppColors.bg : Colors.white;
+  final outline = dark ? const Color(0xFF9196A2) : const Color(0xFF756C60);
+  final scheme = ColorScheme.fromSeed(
+    seedColor: AppColors.accent,
+    brightness: brightness,
+  ).copyWith(
+    primary: primary,
+    onPrimary: onPrimary,
+    surface: surface,
+    onSurface: foreground,
+    onSurfaceVariant: muted,
+    outline: outline,
+    error: dark ? AppColors.danger : const Color(0xFF9C2838),
+  );
+
+  final base = ThemeData(colorScheme: scheme, fontFamily: 'Manrope');
+  final text =
+      base.textTheme.apply(bodyColor: foreground, displayColor: foreground);
+  final fieldShape = OutlineInputBorder(
+    borderRadius: BorderRadius.circular(14),
+    borderSide: BorderSide(color: outline),
+  );
+  final actionShape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(14),
+  );
   return base.copyWith(
-    scaffoldBackgroundColor: bg,
-    colorScheme: base.colorScheme.copyWith(
-      primary: AppColors.cyan,
-      secondary: AppColors.violet,
-      surface: surface,
-      error: AppColors.danger,
-      onSurface: textPrimary,
-    ),
-    appBarTheme: const AppBarTheme(
-      backgroundColor: bg,
-      foregroundColor: textPrimary,
+    scaffoldBackgroundColor: background,
+    appBarTheme: AppBarTheme(
+      backgroundColor: background,
+      foregroundColor: foreground,
       elevation: 0,
       scrolledUnderElevation: 0,
       surfaceTintColor: Colors.transparent,
@@ -123,56 +69,35 @@ ThemeData buildLightAppTheme() {
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: surface,
-      contentPadding:
-          const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(18),
-        borderSide: BorderSide.none,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      border: fieldShape,
+      enabledBorder: fieldShape,
+      focusedBorder: fieldShape.copyWith(
+        borderSide: BorderSide(color: primary, width: 2),
       ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(18),
-        borderSide: const BorderSide(color: AppColors.cyan, width: 1.4),
-      ),
-      hintStyle: GoogleFonts.inter(color: textSecondary),
+      hintStyle: TextStyle(color: muted),
     ),
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
-        backgroundColor: AppColors.cyan,
-        foregroundColor: AppColors.bg,
-        padding: const EdgeInsets.symmetric(vertical: 16),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-        ),
-        textStyle: GoogleFonts.spaceGrotesk(
-          fontSize: 16,
-          fontWeight: FontWeight.w600,
-        ),
+        backgroundColor: primary,
+        foregroundColor: onPrimary,
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        elevation: 0,
+        shape: actionShape,
+        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
       ),
     ),
-    textTheme: GoogleFonts.interTextTheme(base.textTheme).copyWith(
-      displayLarge: GoogleFonts.spaceGrotesk(
-        fontSize: 40,
-        fontWeight: FontWeight.w700,
-        color: textPrimary,
-      ),
-      headlineSmall: GoogleFonts.spaceGrotesk(
-        fontSize: 26,
-        fontWeight: FontWeight.w600,
-        color: textPrimary,
-      ),
-      titleMedium: GoogleFonts.spaceGrotesk(
-        fontSize: 18,
-        fontWeight: FontWeight.w700,
-        color: textPrimary,
-      ),
-      bodyMedium: GoogleFonts.inter(
-        fontSize: 14,
-        color: textSecondary,
-      ),
-      bodySmall: GoogleFonts.inter(
-        fontSize: 12,
-        color: textSecondary,
-      ),
+    textTheme: text.copyWith(
+      displayLarge: text.displayLarge
+          ?.copyWith(fontSize: 40, fontWeight: FontWeight.w800),
+      headlineSmall: text.headlineSmall
+          ?.copyWith(fontSize: 26, fontWeight: FontWeight.w700),
+      titleMedium:
+          text.titleMedium?.copyWith(fontSize: 18, fontWeight: FontWeight.w700),
+      bodyMedium:
+          text.bodyMedium?.copyWith(fontSize: 14, height: 1.45, color: muted),
+      bodySmall:
+          text.bodySmall?.copyWith(fontSize: 13, height: 1.4, color: muted),
     ),
   );
 }

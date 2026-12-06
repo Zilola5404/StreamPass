@@ -94,7 +94,7 @@ class _ExclusionsScreenState extends State<ExclusionsScreen> {
                         onPressed: _add,
                         icon: const Icon(Icons.add),
                         style: IconButton.styleFrom(
-                          backgroundColor: AppColors.cyan,
+                          backgroundColor: AppColors.accent,
                           foregroundColor: AppColors.bg,
                         ),
                       ),

@@ -1,10 +1,11 @@
-import 'dart:math';
+import 'dart:io' show Platform;
 import 'package:flutter/material.dart';
-import '../theme/app_theme.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
-enum ConnState { disconnected, connecting, connected, error }
+enum ConnState { disconnected, connecting, connected, disconnecting, error }
 
-class ConnectOrb extends StatefulWidget {
+class ConnectOrb extends StatelessWidget {
   final ConnState state;
   final String label;
   final String subtitle;
@@ -19,182 +20,228 @@ class ConnectOrb extends StatefulWidget {
   });
 
   @override
-  State<ConnectOrb> createState() => _ConnectOrbState();
+  Widget build(BuildContext context) {
+    final action = switch (state) {
+      ConnState.connected => 'Отключить',
+      ConnState.connecting => 'Отмена',
+      ConnState.disconnecting => 'Отключение',
+      _ => 'Включить ускорение',
+    };
+    final artwork = SizedBox(height: 230, child: _ArrowScene(state: state));
+    return LayoutBuilder(builder: (context, constraints) {
+      final wide = constraints.maxWidth >= 620;
+      final controls = Column(
+        crossAxisAlignment:
+            wide ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+        children: [
+          Text(
+            'Ускорение трафика',
+            textAlign: wide ? TextAlign.start : TextAlign.center,
+            style: Theme.of(context)
+                .textTheme
+                .headlineMedium
+                ?.copyWith(fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 14),
+          ...[
+            Semantics(
+              liveRegion: true,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(30),
+                  color: Theme.of(context).colorScheme.surface,
+                  border: Border.all(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .outline
+                          .withOpacity(.32)),
+                ),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.circle,
+                          size: 9,
+                          color: switch (state) {
+                            ConnState.connected => const Color(0xFF35F0A6),
+                            ConnState.connecting => const Color(0xFFFF5A1F),
+                            _ => Theme.of(context).colorScheme.onSurfaceVariant,
+                          }),
+                      const SizedBox(width: 10),
+                      Flexible(
+                          child: Text(switch (state) {
+                        ConnState.connected => 'Ускорение включено',
+                        ConnState.connecting => 'Подключение…',
+                        ConnState.disconnecting => 'Отключение…',
+                        ConnState.disconnected => 'Ускорение выключено',
+                        ConnState.error => label,
+                      }, style: Theme.of(context).textTheme.labelLarge)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (subtitle.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(subtitle, style: Theme.of(context).textTheme.bodyMedium),
+            ],
+            const SizedBox(height: 12),
+          ],
+          SizedBox(
+            width: double.infinity,
+            child: AnimatedContainer(
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 600),
+              curve: Curves.easeInOutCubic,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: [
+                  BoxShadow(
+                    color: state == ConnState.connected
+                        ? const Color(0x5035F0A6)
+                        : state == ConnState.disconnecting
+                            ? Colors.transparent
+                            : const Color(0x45FF5A1F),
+                    blurRadius: 19,
+                    spreadRadius: -7,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+                gradient: LinearGradient(
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                  colors: switch (state) {
+                    ConnState.connected => const [
+                        Color(0xFF30AC6B),
+                        Color(0xFF46DF91),
+                        Color(0xFF40CE85)
+                      ],
+                    ConnState.disconnecting => const [
+                        Color(0xFF343436),
+                        Color(0xFF454547),
+                        Color(0xFF343436)
+                      ],
+                    _ => const [
+                        Color(0xFFFF4A0D),
+                        Color(0xFFFF8A3D),
+                        Color(0xFFFF4A0D)
+                      ],
+                  },
+                ),
+              ),
+              child: ElevatedButton(
+                onPressed: state == ConnState.disconnecting ? null : onTap,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.transparent,
+                  disabledBackgroundColor: Colors.transparent,
+                  foregroundColor: const Color(0xFF19120D),
+                  disabledForegroundColor: const Color(0xFFF6F2EE),
+                  shadowColor: Colors.transparent,
+                  minimumSize: const Size(0, 52),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14)),
+                ),
+                child: Text(action, textAlign: TextAlign.center),
+              ),
+            ),
+          ),
+        ],
+      );
+      if (wide) {
+        return Row(children: [
+          Expanded(child: controls),
+          const SizedBox(width: 32),
+          Expanded(child: artwork),
+        ]);
+      }
+      return Column(children: [artwork, const SizedBox(height: 12), controls]);
+    });
+  }
 }
 
-class _ConnectOrbState extends State<ConnectOrb>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 3),
-  )..repeat();
+class _ArrowScene extends StatefulWidget {
+  const _ArrowScene({required this.state});
+  final ConnState state;
 
   @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
+  State<_ArrowScene> createState() => _ArrowSceneState();
+}
+
+class _ArrowSceneState extends State<_ArrowScene> {
+  InAppWebViewController? controller;
+  bool sceneReady = false;
+  bool reduced = false;
+  bool active = true;
+
+  void sync() {
+    controller?.evaluateJavascript(
+        source:
+            "window.setArrowState?.('${widget.state.name}', $reduced, $active)");
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    reduced = MediaQuery.disableAnimationsOf(context);
+    active = TickerMode.of(context);
+    sync();
+  }
+
+  @override
+  void didUpdateWidget(_ArrowScene oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.state != widget.state) sync();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      label: switch (widget.state) {
-        ConnState.connected => 'Disconnect',
-        ConnState.connecting => 'Connecting',
-        ConnState.disconnected => 'Connect',
-        ConnState.error => 'Retry connection',
-      },
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: AnimatedBuilder(
-          animation: _controller,
-          builder: (context, _) {
-            return SizedBox(
-              width: 260,
-              height: 260,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  CustomPaint(
-                    size: const Size(260, 260),
-                    painter:
-                        _OrbPainter(t: _controller.value, state: widget.state),
-                  ),
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        widget.state == ConnState.connected
-                            ? Icons.check_rounded
-                            : widget.state == ConnState.error
-                                ? Icons.priority_high_rounded
-                                : Icons.power_settings_new_rounded,
-                        color: Colors.white.withOpacity(0.9),
-                        size: 44,
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        widget.label,
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        widget.subtitle,
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: widget.state == ConnState.connected
-                                  ? AppColors.green
-                                  : AppColors.textSecondary,
-                            ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
+    if (InAppWebViewPlatform.instance == null ||
+        ![TargetPlatform.android, TargetPlatform.windows]
+            .contains(defaultTargetPlatform)) {
+      return Image.asset('assets/razgon/logo.webp', excludeFromSemantics: true);
+    }
+    final windows = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+    const asset = 'assets/razgon/arrow.html';
+    final url = windows
+        ? Uri.file(Platform.resolvedExecutable, windows: true)
+            .resolve('data/flutter_assets/$asset')
+        : null;
+    return ExcludeSemantics(
+      child: IgnorePointer(
+        child: Stack(fit: StackFit.expand, children: [
+          InAppWebView(
+            initialFile: windows ? null : asset,
+            initialUrlRequest:
+                url == null ? null : URLRequest(url: WebUri(url.toString())),
+            initialSettings: InAppWebViewSettings(transparentBackground: true),
+            onLoadStop: (view, _) async {
+              if (!mounted) return;
+              controller = view;
+              for (var attempt = 0; attempt < 25 && mounted; attempt++) {
+                final ready = await view.evaluateJavascript(
+                  source: "window.isArrowReady?.() === true",
+                );
+                if (!mounted || controller != view) return;
+                if (ready == true) {
+                  setState(() => sceneReady = true);
+                  sync();
+                  return;
+                }
+                await Future<void>.delayed(const Duration(milliseconds: 120));
+              }
+            },
+          ),
+          if (!sceneReady)
+            ColoredBox(
+              color: Theme.of(context).scaffoldBackgroundColor,
+              child:
+                  Image.asset('assets/razgon/logo.webp', fit: BoxFit.contain),
+            ),
+        ]),
       ),
     );
-  }
-}
-
-class _OrbPainter extends CustomPainter {
-  final double t;
-  final ConnState state;
-  _OrbPainter({required this.t, required this.state});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = size.center(Offset.zero);
-    final baseRadius = size.width / 2.6;
-
-    final pulse = state == ConnState.connecting
-        ? 1 + 0.06 * sin(t * 2 * pi)
-        : state == ConnState.connected
-            ? 1 + 0.015 * sin(t * 2 * pi)
-            : 1.0;
-
-    final glowColor = switch (state) {
-      ConnState.connected => AppColors.green,
-      ConnState.connecting => AppColors.amber,
-      ConnState.error => AppColors.danger,
-      ConnState.disconnected => AppColors.cyan,
-    };
-
-    final glowPaint = Paint()
-      ..shader = RadialGradient(
-        colors: [glowColor.withOpacity(0.35), glowColor.withOpacity(0.0)],
-      ).createShader(Rect.fromCircle(center: center, radius: baseRadius * 1.8))
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 40);
-    canvas.drawCircle(center, baseRadius * 1.8 * pulse, glowPaint);
-
-    final corePaint = Paint()
-      ..shader = RadialGradient(
-        center: const Alignment(-0.35, -0.4),
-        radius: 1.1,
-        colors: [
-          Color.lerp(AppColors.cyan, Colors.white, 0.35)!,
-          AppColors.violet,
-          AppColors.bg,
-        ],
-        stops: const [0.0, 0.55, 1.0],
-      ).createShader(Rect.fromCircle(center: center, radius: baseRadius));
-    canvas.drawCircle(center, baseRadius * pulse, corePaint);
-
-    final ringPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2
-      ..color = glowColor.withOpacity(0.5);
-    canvas.drawCircle(center, baseRadius * pulse + 6, ringPaint);
-
-    _drawOrbit(canvas, center, baseRadius * 1.08, t, glowColor);
-    _drawOrbit(canvas, center, baseRadius * 1.22, -t * 0.7, AppColors.violet);
-
-    final highlight = Paint()
-      ..color = Colors.white.withOpacity(0.25)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12);
-    canvas.drawCircle(
-      center.translate(-baseRadius * 0.35, -baseRadius * 0.4),
-      baseRadius * 0.22,
-      highlight,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _OrbPainter old) =>
-      old.t != t || old.state != state;
-
-  void _drawOrbit(
-    Canvas canvas,
-    Offset center,
-    double radius,
-    double turn,
-    Color color,
-  ) {
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6
-      ..shader = SweepGradient(
-        startAngle: 0,
-        endAngle: 2 * pi,
-        colors: [
-          color.withOpacity(0),
-          color.withOpacity(0.78),
-          color.withOpacity(0),
-        ],
-        stops: const [0.05, 0.45, 1],
-        transform: GradientRotation(turn * 2 * pi),
-      ).createShader(Rect.fromCircle(center: center, radius: radius));
-
-    canvas.save();
-    canvas.translate(center.dx, center.dy);
-    canvas.rotate(-0.34);
-    canvas.scale(1.18, 0.42);
-    canvas.translate(-center.dx, -center.dy);
-    canvas.drawCircle(center, radius, paint);
-    canvas.restore();
   }
 }

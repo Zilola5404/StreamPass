@@ -25,6 +25,25 @@ class LegalDocumentScreen extends StatelessWidget {
         body: LegalDocs.privacyBody,
       );
 
+  factory LegalDocumentScreen.refund({Key? key}) => LegalDocumentScreen(
+        key: key,
+        title: LegalDocs.refundTitle,
+        body: LegalDocs.refundBody,
+      );
+
+  factory LegalDocumentScreen.support({Key? key}) => LegalDocumentScreen(
+        key: key,
+        title: LegalDocs.supportTitle,
+        body: LegalDocs.supportBody,
+      );
+
+  factory LegalDocumentScreen.passwordSupport({Key? key}) => LegalDocumentScreen(
+        key: key,
+        title: 'Восстановление пароля',
+        body: 'Для восстановления доступа напишите на ${LegalDocs.supportEmail}. '
+            'Укажите электронную почту аккаунта. Пароль отправлять не нужно.',
+      );
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(

@@ -4,6 +4,7 @@
 # to SharedPreferences. jni is an Android FFI plugin and is skipped here.
 
 list(APPEND FLUTTER_PLUGIN_LIST
+  flutter_inappwebview_windows
   url_launcher_windows
 )
 
