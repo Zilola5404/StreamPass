@@ -32,9 +32,10 @@ type LogFunc func(message string)
 
 // Resolver answers DNS queries via DoH with a local TTL cache (ТЗ §7).
 type Resolver struct {
-	cache  *Cache
-	client *http.Client
-	logf   LogFunc
+	cache       *Cache
+	client      *http.Client
+	relayClient *http.Client
+	logf        LogFunc
 }
 
 var (
@@ -113,6 +114,35 @@ func NewResolver() *Resolver {
 	return r
 }
 
+// NewRelayResolver uses authenticated DoH through the tunnel for relay-routed names.
+func NewRelayResolver(dial func(string) (net.Conn, error)) *Resolver {
+	r := NewResolver()
+	transport := r.client.Transport.(*http.Transport).Clone()
+	transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return dial("1.1.1.1:443")
+	}
+	r.relayClient = &http.Client{Timeout: 10 * time.Second, Transport: transport}
+	return r
+}
+
+func (r *Resolver) CloseIdleConnections() {
+	r.client.CloseIdleConnections()
+	if r.relayClient != nil {
+		r.relayClient.CloseIdleConnections()
+	}
+}
+
+func (r *Resolver) usesRelay(host string) bool {
+	if r.relayClient == nil || isNetworkMonitorHost(host) {
+		return false
+	}
+	_, route, _ := ClassifyDNSRoute(host)
+	return route == "RELAY" || route == "FALLBACK"
+}
+
 // HandleQuery resolves a DNS wire query via cache, DoH, or plain UDP fallback.
 func (r *Resolver) HandleQuery(ctx context.Context, query []byte) (resp []byte, err error) {
 	defer func() {
@@ -172,6 +202,9 @@ func (r *Resolver) HandleQuery(ctx context.Context, query []byte) (resp []byte, 
 			raw, ttl, err = r.fetchPlainUDPTo(ctx, query, plainDNSAddr)
 			via = "udp-nm"
 		}
+	} else if r.usesRelay(hostTrim) {
+		via = "doh-relay"
+		raw, ttl, err = fetchDoHWithClient(ctx, r.relayClient, query)
 	} else if IsRussianDomain(name) {
 		raw, ttl, err = r.fetchPlainUDPTo(ctx, query, ruDNSAddr)
 		via = "yandex"
@@ -261,6 +294,10 @@ func (r *Resolver) prefetchAndPin(ctx context.Context, host string) {
 	pctx, cancel := context.WithTimeout(ctx, 450*time.Millisecond)
 	defer cancel()
 	var raw []byte
+	if r.usesRelay(host) {
+		// Avoid caching an unprotected answer for relay names.
+		return
+	}
 	if IsRussianDomain(host) || isNetworkMonitorHost(host) {
 		raw, _, err = r.fetchPlainUDPTo(pctx, qwire, ruDNSAddr)
 		if err != nil {
@@ -409,6 +446,10 @@ func trimDot(name string) string {
 }
 
 func (r *Resolver) fetchDoH(ctx context.Context, query []byte) ([]byte, time.Duration, error) {
+	return fetchDoHWithClient(ctx, r.client, query)
+}
+
+func fetchDoHWithClient(ctx context.Context, client *http.Client, query []byte) ([]byte, time.Duration, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, doHEndpoint, bytes.NewReader(query))
 	if err != nil {
 		return nil, 0, err
@@ -418,7 +459,7 @@ func (r *Resolver) fetchDoH(ctx context.Context, query []byte) ([]byte, time.Dur
 	req.Header.Set("Content-Type", "application/dns-message")
 	req.Header.Set("Accept", "application/dns-message")
 
-	res, err := r.client.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		return nil, 0, err
 	}

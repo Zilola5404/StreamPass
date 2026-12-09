@@ -187,6 +187,9 @@ func startStack(ctx context.Context, tunOptions tun.Options, hyClient client.Cli
 		relayID:     relayID,
 		blockUDP443: opts.BlockUDP443,
 	}
+	if hyClient != nil {
+		handler.dns = dnscache.NewRelayResolver(hyClient.TCP)
+	}
 	if opts.BlockUDP443 {
 		logLine("[vpn] udp443=blocked (force TCP/443 fallback)")
 	}
@@ -225,6 +228,9 @@ func startStack(ctx context.Context, tunOptions tun.Options, hyClient client.Cli
 	}
 
 	stop := func() {
+		if handler.dns != nil {
+			handler.dns.CloseIdleConnections()
+		}
 		_ = stack.Close()
 		_ = tunDev.Close()
 		if hooks.AfterStop != nil {
@@ -235,6 +241,7 @@ func startStack(ctx context.Context, tunOptions tun.Options, hyClient client.Cli
 }
 
 type routingHandler struct {
+	dns         *dnscache.Resolver
 	client      client.Client
 	engine      *decision.AtomicEngine
 	relayID     string
@@ -496,6 +503,13 @@ func (h *routingHandler) NewPacketConnectionEx(
 	})
 }
 
+func (h *routingHandler) dnsResolver() *dnscache.Resolver {
+	if h.dns != nil {
+		return h.dns
+	}
+	return dnscache.Default()
+}
+
 func (h *routingHandler) handleDNS(ctx context.Context, conn N.PacketConn, destination M.Socksaddr) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -518,7 +532,7 @@ func (h *routingHandler) handleDNS(ctx context.Context, conn N.PacketConn, desti
 		query := append([]byte(nil), readBuffer.Bytes()...)
 		readBuffer.Reset()
 
-		resp, err := dnscache.Default().HandleQuery(ctx, query)
+		resp, err := h.dnsResolver().HandleQuery(ctx, query)
 		if err != nil || len(resp) == 0 {
 			continue
 		}
@@ -554,7 +568,7 @@ func (h *routingHandler) handleDNSTCP(ctx context.Context, conn net.Conn) {
 		if _, err := io.ReadFull(conn, query); err != nil {
 			return
 		}
-		resp, err := dnscache.Default().HandleQuery(ctx, query)
+		resp, err := h.dnsResolver().HandleQuery(ctx, query)
 		if err != nil || len(resp) == 0 || len(resp) > 65535 {
 			continue
 		}
