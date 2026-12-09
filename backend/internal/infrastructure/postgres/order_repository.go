@@ -45,7 +45,7 @@ func (r *OrderRepository) ResumeOrCreate(ctx context.Context, o *subscription.Or
 	const q = `
 		INSERT INTO orders (id, user_id, plan_code, amount_rub, period_days, currency, status, created_at, resumable)
 		VALUES ($1,$2,$3,$4,$5,$6,'PENDING',$7,true)
-		ON CONFLICT (user_id, plan_code) WHERE resumable AND status = 'PENDING'
+		ON CONFLICT (user_id, plan_code, currency) WHERE resumable AND status = 'PENDING'
 		DO UPDATE SET resumable = EXCLUDED.resumable
 		RETURNING id, amount_rub, period_days, currency, status, created_at`
 	return r.db.QueryRowContext(ctx, q, o.ID, o.UserID, o.PlanCode, o.AmountRUB, o.PeriodDays, o.Currency, o.CreatedAt).
