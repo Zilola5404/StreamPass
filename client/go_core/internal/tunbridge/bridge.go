@@ -452,22 +452,8 @@ func (c *countingConn) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func (h *routingHandler) NewPacketConnectionEx(
-	ctx context.Context,
-	conn N.PacketConn,
-	source M.Socksaddr,
-	destination M.Socksaddr,
-	onClose N.CloseHandlerFunc,
-) {
-	defer func() {
-		if r := recover(); r != nil {
-			_ = conn.Close()
-		}
-	}()
+func (h *routingHandler) serveUDPDestination(ctx context.Context, conn N.PacketConn, destination M.Socksaddr) {
 	defer conn.Close()
-	if onClose != nil {
-		defer onClose(nil)
-	}
 
 	// Local DNS Cache + DoH (ТЗ §7 / BL-016): answer UDP/53 without hairpinning.
 	if destination.Port == 53 {
