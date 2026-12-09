@@ -76,6 +76,8 @@ func dialCandidate(baseCfg *client.Config, parsed *Parsed, hostOnly string, c Di
 
 	cfg := cloneClientConfig(baseCfg)
 	cfg.ServerAddr = udpRemote
+	cfg.QUICConfig.MaxIdleTimeout = 120 * time.Second
+	cfg.QUICConfig.KeepAlivePeriod = 10 * time.Second
 
 	switch c.Network {
 	case "tcp":
@@ -96,7 +98,11 @@ func dialCandidate(baseCfg *client.Config, parsed *Parsed, hostOnly string, c Di
 	}
 
 	start := time.Now()
-	hy, _, err := client.NewClient(cfg)
+	dial := func() (client.Client, error) {
+		relay, _, err := client.NewClient(cloneClientConfig(cfg))
+		return relay, err
+	}
+	hy, err := dial()
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +110,7 @@ func dialCandidate(baseCfg *client.Config, parsed *Parsed, hostOnly string, c Di
 	out := *parsed
 	out.ServerHost = c.Host
 	return &ConnectResult{
-		Client:    hy,
+		Client:    &relaySession{current: &relayGeneration{hy}, dial: dial},
 		Parsed:    &out,
 		PingMs:    int(time.Since(start).Milliseconds()),
 		Candidate: c,

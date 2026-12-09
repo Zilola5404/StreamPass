@@ -40,6 +40,9 @@ func resetTrafficReady() {
 	hostEmptyWarn.Store(false)
 }
 
+// ResetTrafficReady lets the active tunnel report the first response after recovery.
+func ResetTrafficReady() { resetTrafficReady() }
+
 // markTrafficReady emits a one-shot [vpn] traffic_ready when the first user-plane
 // byte/packet returns via DIRECT or RELAY (Architect Issue #1 / BL-001).
 func markTrafficReady(via string) {

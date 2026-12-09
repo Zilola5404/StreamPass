@@ -141,6 +141,16 @@ func (r *runtime) updateRules(rulesJSON, exclusionsJSON string) error {
 	return bridge.UpdateEngine(rulesJSON, exclusionsJSON)
 }
 
+func (r *runtime) recoverRelay() {
+	r.mu.Lock()
+	relay := r.hy
+	r.mu.Unlock()
+	if relay != nil {
+		tunbridge.ResetTrafficReady()
+		hyconfig.ResetRelay(relay)
+	}
+}
+
 func (r *runtime) stop() {
 	r.mu.Lock()
 	cancel := r.cancel

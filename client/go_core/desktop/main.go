@@ -114,6 +114,9 @@ func serve(conn net.Conn, token string, rt *runtime) {
 			} else {
 				emitReply(conn, &writeMu, Reply{ID: req.ID, Type: "reply", OK: true})
 			}
+		case "recover":
+			rt.recoverRelay()
+			emitReply(conn, &writeMu, Reply{ID: req.ID, Type: "reply", OK: true})
 		case "ping":
 			emitReply(conn, &writeMu, Reply{ID: req.ID, Type: "reply", OK: true})
 		default:

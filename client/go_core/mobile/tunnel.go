@@ -51,9 +51,9 @@ func SetSocketProtector(p SocketProtector) {
 }
 
 var (
-	tunnelMu   sync.Mutex
-	active     *tunnelRuntime
-	prepared   *tunnelRuntime
+	tunnelMu    sync.Mutex
+	active      *tunnelRuntime
+	prepared    *tunnelRuntime
 	runTunnelWg sync.WaitGroup
 )
 
@@ -104,12 +104,25 @@ func takePreparedSession() *tunnelRuntime {
 	return s
 }
 
+// ReconnectRelay invalidates the relay transport so the next flow dials on the new network.
+func ReconnectRelay(_ string, _ int, _ string) string {
+	tunnelMu.Lock()
+	current := active
+	tunnelMu.Unlock()
+	if current == nil || current.hy == nil {
+		return "relay session is not active"
+	}
+	tunbridge.ResetTrafficReady()
+	hyconfig.ResetRelay(current.hy)
+	return ""
+}
+
 // TunnelOptionsJSON configures diagnostic network modes (TASK network fix).
 // Example: {"networkMode":"split","mtu":1280,"blockUdp443":true}
 type tunnelOptions struct {
-	NetworkMode  string `json:"networkMode"`  // split | full_relay | direct_test | tcp_only
-	MTU          int    `json:"mtu"`          // 1280 | 1350 | 1400
-	BlockUDP443  bool   `json:"blockUdp443"`
+	NetworkMode string `json:"networkMode"` // split | full_relay | direct_test | tcp_only
+	MTU         int    `json:"mtu"`         // 1280 | 1350 | 1400
+	BlockUDP443 bool   `json:"blockUdp443"`
 }
 
 func parseTunnelOptions(raw string) tunnelOptions {
