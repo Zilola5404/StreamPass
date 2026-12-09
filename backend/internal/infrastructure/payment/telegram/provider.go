@@ -93,21 +93,12 @@ func (p *Provider) MarkSucceededCharge(providerPaymentID string) {
 }
 
 // CreateInvoiceForPayment creates an invoice whose payload is the payment row id.
-func (p *Provider) CreateInvoiceForPayment(ctx context.Context, paymentID, planCode string) (string, int, int, string, error) {
-	plan, ok := p.plans[planCode]
-	if !ok {
-		plan, ok = p.plans["month"]
-		if !ok {
-			return "", 0, 0, "", fmt.Errorf("no telegram plans configured")
-		}
-	}
+func (p *Provider) CreateInvoiceForPayment(ctx context.Context, paymentID, title string, stars int) (string, error) {
 	if p.bot == nil || !p.bot.Enabled() {
-		return "", 0, 0, "", fmt.Errorf("telegram payments not configured (TELEGRAM_BOT_TOKEN)")
+		return "", fmt.Errorf("telegram payments not configured (TELEGRAM_BOT_TOKEN)")
 	}
-	title := "StreamPass — " + plan.Title
-	desc := fmt.Sprintf("Подписка StreamPass (%s)", plan.Title)
-	link, err := p.bot.CreateInvoiceLink(ctx, title, desc, paymentID, plan.Stars)
-	return link, plan.Stars, plan.PeriodDays, plan.Title, err
+	return p.bot.CreateInvoiceLink(ctx, "StreamPass — "+title,
+		fmt.Sprintf("Подписка StreamPass (%s)", title), paymentID, stars)
 }
 
 // Bot exposes the underlying client for messaging / pre-checkout.

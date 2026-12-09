@@ -23,10 +23,11 @@ func NewAuthHandler(svc *auth.Service) *AuthHandler {
 }
 
 type registerRequest struct {
-	Email      string `json:"email"`
-	Password   string `json:"password"`
-	DeviceID   string `json:"device_id,omitempty"`
-	DeviceName string `json:"device_name,omitempty"`
+	ReferralCode string `json:"referral_code,omitempty"`
+	Email        string `json:"email"`
+	Password     string `json:"password"`
+	DeviceID     string `json:"device_id,omitempty"`
+	DeviceName   string `json:"device_name,omitempty"`
 }
 
 // Register handles "POST /register".
@@ -37,7 +38,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := h.svc.Register.Execute(r.Context(), req.Email, req.Password); err != nil {
+	if _, err := h.svc.Register.Execute(r.Context(), req.Email, req.Password, req.ReferralCode); err != nil {
 		httpx.WriteError(w, err)
 		return
 	}

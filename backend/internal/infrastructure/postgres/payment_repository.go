@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"streampass/backend/internal/domain/subscription"
 	apperrors "streampass/shared/errors"
@@ -23,7 +24,8 @@ func NewPaymentRepository(db *sql.DB) *PaymentRepository {
 const paymentSelectCols = `
 	id, user_id, provider_id, amount_rub, period_days, status, created_at,
 	COALESCE(provider, 'yookassa'), COALESCE(currency, 'RUB'),
-	telegram_user_id, COALESCE(tariff, ''), COALESCE(tx_hash, ''), paid_at`
+	telegram_user_id, COALESCE(tariff, ''), COALESCE(tx_hash, ''), paid_at,
+	COALESCE(order_id, '')`
 
 func scanPayment(scanner interface {
 	Scan(dest ...any) error
@@ -33,7 +35,7 @@ func scanPayment(scanner interface {
 	var paidAt sql.NullTime
 	err := scanner.Scan(
 		&p.ID, &p.UserID, &p.ProviderID, &p.AmountRUB, &p.PeriodDays, &p.Status, &p.CreatedAt,
-		&p.Provider, &p.Currency, &tgID, &p.Tariff, &p.TxHash, &paidAt,
+		&p.Provider, &p.Currency, &tgID, &p.Tariff, &p.TxHash, &paidAt, &p.OrderID,
 	)
 	if err != nil {
 		return nil, err
@@ -60,16 +62,20 @@ func (r *PaymentRepository) Create(ctx context.Context, p *subscription.Payment)
 	const q = `
 		INSERT INTO payments (
 			id, user_id, provider_id, amount_rub, period_days, status, created_at,
-			provider, currency, telegram_user_id, tariff, tx_hash, paid_at
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`
+			provider, currency, telegram_user_id, tariff, tx_hash, paid_at, order_id
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`
 
 	var tg any
 	if p.TelegramUserID != nil {
 		tg = *p.TelegramUserID
 	}
+	var orderID any
+	if p.OrderID != "" {
+		orderID = p.OrderID
+	}
 	_, err := r.db.ExecContext(ctx, q,
 		p.ID, p.UserID, p.ProviderID, p.AmountRUB, p.PeriodDays, p.Status, p.CreatedAt,
-		p.Provider, p.Currency, tg, p.Tariff, nullIfEmpty(p.TxHash), p.PaidAt,
+		p.Provider, p.Currency, tg, p.Tariff, nullIfEmpty(p.TxHash), p.PaidAt, orderID,
 	)
 	if err != nil {
 		return apperrors.Wrap(apperrors.CodeInternal, "failed to insert payment", err)
@@ -127,52 +133,117 @@ func (r *PaymentRepository) FindByTxHash(ctx context.Context, txHash string) (*s
 	return p, nil
 }
 
-// MarkSucceeded transitions a payment to SUCCEEDED.
-func (r *PaymentRepository) MarkSucceeded(ctx context.Context, providerID string) error {
-	const q = `UPDATE payments SET status = $2, paid_at = COALESCE(paid_at, NOW()) WHERE provider_id = $1`
+// Credit serializes payment delivery and extends access using the latest expiry.
+func (r *PaymentRepository) Credit(ctx context.Context, id, chargeID string, tgUserID *int64, now time.Time) (time.Time, bool, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return time.Time{}, false, apperrors.Wrap(apperrors.CodeInternal, "failed to start payment settlement", err)
+	}
+	defer tx.Rollback()
 
-	res, err := r.db.ExecContext(ctx, q, providerID, subscription.PaymentSucceeded)
+	until, credited, err := creditPayment(ctx, tx, id, chargeID, tgUserID, now)
+	if err == nil {
+		err = tx.Commit()
+	}
 	if err != nil {
-		return apperrors.Wrap(apperrors.CodeInternal, "failed to mark payment succeeded", err)
+		return time.Time{}, false, apperrors.Wrap(apperrors.CodeInternal, "failed to settle payment", err)
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return apperrors.Wrap(apperrors.CodeInternal, "failed to confirm payment update", err)
-	}
-	if n == 0 {
-		return apperrors.New(apperrors.CodeNotFound, "payment not found").
-			WithDetails(map[string]any{"provider_id": providerID})
-	}
-	return nil
+	return until, credited, nil
 }
 
-// MarkSucceededByID marks a payment succeeded by primary key and stores charge metadata.
-func (r *PaymentRepository) MarkSucceededByID(ctx context.Context, id, chargeID string, tgUserID *int64) error {
-	const q = `
-		UPDATE payments
-		SET status = $2,
-		    paid_at = COALESCE(paid_at, NOW()),
-		    tx_hash = COALESCE(NULLIF($3, ''), tx_hash),
-		    telegram_user_id = COALESCE($4, telegram_user_id)
-		WHERE id = $1`
+func creditPayment(ctx context.Context, tx *sql.Tx, id, chargeID string, tgUserID *int64, now time.Time) (time.Time, bool, error) {
+	payment, err := scanPayment(tx.QueryRowContext(ctx, `SELECT `+paymentSelectCols+` FROM payments WHERE id = $1 FOR UPDATE`, id))
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	var expiry sql.NullTime
+	if err := tx.QueryRowContext(ctx, `SELECT subscription_active_until FROM users WHERE id = $1 FOR UPDATE`, payment.UserID).Scan(&expiry); err != nil {
+		return time.Time{}, false, err
+	}
+	if payment.Status != subscription.PaymentPending {
+		return expiry.Time, false, nil
+	}
+	base := now
+	if expiry.Valid && expiry.Time.After(base) {
+		base = expiry.Time
+	}
+	until := base.Add(time.Duration(payment.PeriodDays) * 24 * time.Hour)
+	plan := subscription.NormalizePlanCode(payment.Tariff)
+	if plan == "" {
+		plan = subscription.PlanPersonalBasic
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET subscription_active_until = $2,
+		entitlement_source = 'paid', plan_code = $3, subscription_canceled_at = NULL,
+		updated_at = $4 WHERE id = $1`, payment.UserID, until, plan, now); err != nil {
+		return time.Time{}, false, err
+	}
+	if payment.OrderID != "" {
+		result, err := tx.ExecContext(ctx, `UPDATE orders SET status = $2, paid_at = COALESCE(paid_at, $5)
+			WHERE id = $1 AND user_id = $3 AND status IN ($4, $2)`,
+			payment.OrderID, subscription.OrderPaid, payment.UserID, subscription.OrderPending, now)
+		if err != nil {
+			return time.Time{}, false, err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return time.Time{}, false, err
+		}
+		if count != 1 {
+			return time.Time{}, false, errors.New("payment order unavailable")
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE payments SET status = $2, paid_at = COALESCE(paid_at, $3),
+		tx_hash = COALESCE(NULLIF($4, ''), tx_hash),
+		telegram_user_id = COALESCE($5, telegram_user_id) WHERE id = $1`,
+		id, subscription.PaymentSucceeded, now, chargeID, tgUserID); err != nil {
+		return time.Time{}, false, err
+	}
+	// The payment and the one-time referral bonus commit together.
+	if _, err := tx.ExecContext(ctx, `
+    WITH eligible AS (
+      UPDATE users SET referral_rewarded_at = $2
+      WHERE id = $1 AND referred_by IS NOT NULL AND referral_rewarded_at IS NULL
+      RETURNING referred_by
+    )
+    UPDATE users AS inviter
+    SET subscription_active_until = GREATEST(inviter.subscription_active_until, $2::timestamptz) + INTERVAL '72 hours',
+        entitlement_source = CASE WHEN COALESCE(inviter.entitlement_source, '') IN ('', 'trial') THEN 'referral'
+                                  ELSE inviter.entitlement_source END,
+        updated_at = $2
+    FROM eligible WHERE inviter.id = eligible.referred_by`,
+		payment.UserID, now); err != nil {
+		return time.Time{}, false, err
+	}
+	return until, true, nil
+}
 
-	var tg any
-	if tgUserID != nil {
-		tg = *tgUserID
-	}
-	res, err := r.db.ExecContext(ctx, q, id, subscription.PaymentSucceeded, chargeID, tg)
+// CancelPending records the provider's terminal failure and releases the open order.
+func (r *PaymentRepository) CancelPending(ctx context.Context, id string) error {
+	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
-		return apperrors.Wrap(apperrors.CodeInternal, "failed to mark payment succeeded", err)
+		return err
 	}
-	n, err := res.RowsAffected()
+	defer tx.Rollback()
+
+	var orderID sql.NullString
+	err = tx.QueryRowContext(ctx, `UPDATE payments SET status = $2
+		WHERE id = $1 AND status = $3 RETURNING order_id`,
+		id, subscription.PaymentFailed, subscription.PaymentPending).Scan(&orderID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
-		return apperrors.Wrap(apperrors.CodeInternal, "failed to confirm payment update", err)
+		return err
 	}
-	if n == 0 {
-		return apperrors.New(apperrors.CodeNotFound, "payment not found").
-			WithDetails(map[string]any{"id": id})
+	if orderID.Valid {
+		_, err = tx.ExecContext(ctx, `UPDATE orders SET status = $2
+			WHERE id = $1 AND status = $3 AND resumable`,
+			orderID.String, subscription.OrderCanceled, subscription.OrderPending)
+		if err != nil {
+			return err
+		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 // ListByUserID returns payments for a user, newest first.

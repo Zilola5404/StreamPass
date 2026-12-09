@@ -17,14 +17,24 @@ type ID string
 // User is the Auth aggregate root. PasswordHash is always an Argon2id hash
 // (spec section 17, Security) — plaintext passwords never enter this type.
 type User struct {
+	ReferredBy   *ID
 	ID           ID
 	Email        string
 	PasswordHash string
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 	// SubscriptionActiveUntil is a denormalized read model updated by the
-	// Billing module; Auth only reads it, never writes it.
+	// Billing module; Auth only reads it, never writes it (except trial on register).
 	SubscriptionActiveUntil *time.Time
+	// TrialStartedAt / TrialEndsAt are set once on registration (architect trial model).
+	TrialStartedAt *time.Time
+	TrialEndsAt    *time.Time
+	// EntitlementSource: trial | paid | admin (empty = legacy paid/until only).
+	EntitlementSource string
+	// PlanCode is the last confirmed product plan (personal_basic | personal_pro | business).
+	PlanCode string
+	// SubscriptionCanceledAt marks auto-renew cancel; access continues until ActiveUntil.
+	SubscriptionCanceledAt *time.Time
 	// BannedAt is set by admin ban (BL-050); nil means not banned.
 	BannedAt *time.Time
 }
@@ -69,6 +79,10 @@ type Repository interface {
 	// single denormalized field on the User row — see
 	// domain/subscription's package doc for the reasoning.
 	ExtendSubscription(ctx context.Context, id ID, activeUntil time.Time) error
+	// ActivatePaidPlan extends access after a confirmed payment and records plan_code.
+	ActivatePaidPlan(ctx context.Context, id ID, activeUntil time.Time, planCode string) error
+	// CancelAutoRenew sets subscription_canceled_at (access until ActiveUntil).
+	CancelAutoRenew(ctx context.Context, id ID, now time.Time) error
 	// ClearSubscription removes Premium (admin revoke / ban).
 	ClearSubscription(ctx context.Context, id ID, now time.Time) error
 	// SetBanned marks or clears the ban timestamp.

@@ -77,20 +77,30 @@ func (s *Service) handlePreCheckout(ctx context.Context, q *tg.PreCheckoutQuery)
 	if s.bot == nil || !s.bot.Enabled() {
 		return nil
 	}
-	ok := true
+	payment, err := s.payments.FindByID(ctx, q.InvoicePayload)
+	ok := err == nil && matchesTelegramInvoice(payment, q.Currency, q.TotalAmount) &&
+		payment.Status == subscription.PaymentPending
 	errMsg := ""
-	if q.InvoicePayload == "" {
-		ok = false
-		errMsg = "invalid payload"
-	} else if _, err := s.payments.FindByID(ctx, q.InvoicePayload); err != nil {
-		ok = false
-		errMsg = "payment not found"
+	if !ok {
+		errMsg = "Счёт недействителен. Создайте новый счёт в StreamPass."
 	}
 	return s.bot.AnswerPreCheckoutQuery(ctx, q.ID, ok, errMsg)
 }
 
+func matchesTelegramInvoice(payment *subscription.Payment, currency string, amount int) bool {
+	return payment != nil && payment.Provider == "telegram" && payment.Currency == "XTR" &&
+		currency == payment.Currency && amount > 0 && int64(amount) == payment.AmountRUB
+}
+
 func (s *Service) handleSuccessfulPayment(ctx context.Context, msg *tg.Message) error {
 	sp := msg.SuccessfulPayment
+	payment, err := s.payments.FindByID(ctx, sp.InvoicePayload)
+	if err != nil {
+		return err
+	}
+	if !matchesTelegramInvoice(payment, sp.Currency, sp.TotalAmount) || sp.TelegramPaymentChargeID == "" {
+		return apperrors.New(apperrors.CodeInvalidInput, "telegram payment does not match invoice")
+	}
 	var tgUID *int64
 	if msg.From != nil {
 		id := msg.From.ID
@@ -123,7 +133,7 @@ func (s *Service) handleBuy(ctx context.Context, msg *tg.Message) error {
 		b.WriteString(fmt.Sprintf("• %s — %d Stars\n", p.Title, p.Stars))
 	}
 	b.WriteString("\nОплатите в приложении: Подписка → Оплатить через Telegram.\n")
-	b.WriteString("Или откройте https://212-43-156-33.nip.io/pay/")
+	b.WriteString("Или откройте https://194-150-220-106.nip.io/pay/")
 	return s.bot.SendMessage(ctx, msg.Chat.ID, b.String())
 }
 
@@ -150,7 +160,7 @@ func (s *Service) ConfirmUSDT(ctx context.Context, txHash, email, tariff string)
 		return apperrors.New(apperrors.CodeInvalidInput, "tx_hash and email required")
 	}
 	if tariff == "" {
-		tariff = "month"
+		tariff = "month" // Stars/USDT period SKU; card MVP uses personal_* via billing.CreatePayment
 	}
 	if existing, err := s.payments.FindByTxHash(ctx, txHash); err == nil && existing != nil {
 		if existing.Status == subscription.PaymentSucceeded {

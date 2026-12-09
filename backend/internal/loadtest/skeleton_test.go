@@ -43,7 +43,7 @@ func TestLoadtestAgainstPublicAPI(t *testing.T) {
 	root := filepath.Join("..", "..", "..")
 	base := os.Getenv("STREAMPASS_BASE_URL")
 	if base == "" {
-		base = "https://212-43-156-33.nip.io"
+		base = "https://194-150-220-106.nip.io"
 	}
 
 	ctxTimeout := 45 * time.Second

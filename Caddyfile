@@ -1,4 +1,4 @@
-212-43-156-33.nip.io {
+194-150-220-106.nip.io {
 	handle_path /admin/* {
 		root * /srv/admin
 		try_files {path} /index.html

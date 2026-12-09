@@ -2,11 +2,14 @@ package integrationtest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"streampass/backend/internal/application/billing"
 )
 
 type tokenPair struct {
@@ -199,6 +202,24 @@ func TestRelay_adminRegisterHealthAndList(t *testing.T) {
 	if servers[0]["healthy"] != true {
 		t.Fatalf("expected healthy server: %#v", servers[0])
 	}
+	if servers[0]["connection_config"] == "" {
+		t.Fatal("trial account did not receive relay settings")
+	}
+	if _, err := db.ExecContext(context.Background(), `UPDATE users
+		SET subscription_active_until = NOW() - INTERVAL '1 day', trial_ends_at = NOW() - INTERVAL '1 day'
+		WHERE email = $1`, "relay-user@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	status, listRaw = getJSON(t, srv, "/api/v1/servers", map[string]string{
+		"Authorization": "Bearer " + tokens.AccessToken,
+	})
+	servers = nil
+	if err := json.Unmarshal(listRaw, &servers); err != nil {
+		t.Fatal(err)
+	}
+	if status != http.StatusOK || len(servers) != 1 || servers[0]["connection_config"] != "" {
+		t.Fatalf("expired trial should see the catalog without relay settings: status=%d", status)
+	}
 }
 
 func TestExclusions_putAndGet(t *testing.T) {
@@ -240,7 +261,7 @@ func TestExclusions_putAndGet(t *testing.T) {
 
 func TestBilling_createPayment(t *testing.T) {
 	db := StartPostgres(t)
-	h, _ := NewTestHandler(t, db)
+	h, provider := NewTestHandler(t, db)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 
@@ -261,5 +282,42 @@ func TestBilling_createPayment(t *testing.T) {
 	url, _ := payBody["confirmation_url"].(string)
 	if url == "" {
 		t.Fatalf("missing confirmation_url: %#v", payBody)
+	}
+
+	headers := map[string]string{"Authorization": "Bearer " + tokens.AccessToken}
+	orderRequest := map[string]any{"plan_code": "personal_basic", "resume_checkout": true}
+	status, order, _ := postJSON(t, srv, "/api/v1/orders", orderRequest, headers)
+	if status != http.StatusCreated || order["order_id"] == nil {
+		t.Fatalf("create resumable order: %d %#v", status, order)
+	}
+	status, resumed, _ := postJSON(t, srv, "/api/v1/orders", orderRequest, headers)
+	if status != http.StatusCreated || resumed["order_id"] != order["order_id"] {
+		t.Fatalf("resume checkout: %d %#v", status, resumed)
+	}
+	paymentRequest := map[string]any{"order_id": order["order_id"]}
+	status, first, _ := postJSON(t, srv, "/api/v1/payments", paymentRequest, headers)
+	if status != http.StatusCreated || first["confirmation_url"] == nil {
+		t.Fatalf("start checkout: %d %#v", status, first)
+	}
+	status, retry, _ := postJSON(t, srv, "/api/v1/payments", paymentRequest, headers)
+	if status != http.StatusCreated || retry["confirmation_url"] != first["confirmation_url"] {
+		t.Fatalf("repeat checkout: %d %#v", status, retry)
+	}
+	provider.mu.Lock()
+	for id := range provider.payments {
+		if first["confirmation_url"] == "https://example.test/pay/"+id {
+			provider.payments[id] = billing.PaymentStatusCanceled
+		}
+	}
+	provider.mu.Unlock()
+	const prefix = "https://example.test/pay/"
+	providerID := first["confirmation_url"].(string)[len(prefix):]
+	status, body, _ = postJSON(t, srv, "/api/v1/payments/webhook", map[string]any{"provider_payment_id": providerID}, nil)
+	if status != http.StatusNoContent {
+		t.Fatalf("cancel checkout: %d %#v", status, body)
+	}
+	status, replacement, _ := postJSON(t, srv, "/api/v1/orders", orderRequest, headers)
+	if status != http.StatusCreated || replacement["order_id"] == nil || replacement["order_id"] == order["order_id"] {
+		t.Fatalf("replace canceled order: %d %#v", status, replacement)
 	}
 }

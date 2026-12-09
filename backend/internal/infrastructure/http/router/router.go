@@ -80,10 +80,9 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc(v1("GET /config"), d.Config.GetLatest)
 	mux.HandleFunc(v1("GET /regions"), d.Relay.ListRegions)
 	mux.Handle(v1("POST /payments/webhook"), strictLimiter.Middleware()(http.HandlerFunc(d.Billing.HandleWebhook)))
+	mux.Handle(v1("POST /payments/platega/webhook"), strictLimiter.Middleware()(http.HandlerFunc(d.Billing.HandlePlategaWebhook)))
 	if d.Payments != nil {
 		mux.Handle(v1("POST /payments/telegram/webhook"), strictLimiter.Middleware()(http.HandlerFunc(d.Payments.HandleTelegramWebhook)))
-		mux.Handle(v1("GET /payments/usdt/address"), strictLimiter.Middleware()(http.HandlerFunc(d.Payments.USDTAddress)))
-		mux.Handle(v1("POST /payments/usdt/confirm"), strictLimiter.Middleware()(http.HandlerFunc(d.Payments.ConfirmUSDT)))
 	}
 
 	// --- Auth endpoints (stricter rate limit: brute-force resistance) ---
@@ -107,6 +106,7 @@ func New(d Deps) http.Handler {
 	mux.Handle(v1("POST /telemetry"), authMW(http.HandlerFunc(d.Telemetry.Record)))
 	mux.Handle(v1("GET /plans"), authMW(http.HandlerFunc(d.Billing.ListPlans)))
 	mux.Handle(v1("GET /payments"), authMW(http.HandlerFunc(d.Billing.ListPayments)))
+	mux.Handle(v1("POST /orders"), authMW(http.HandlerFunc(d.Billing.CreateOrder)))
 	mux.Handle(v1("POST /payments"), authMW(http.HandlerFunc(d.Billing.CreatePayment)))
 	if d.Payments != nil {
 		mux.Handle(v1("POST /payments/telegram/create"), authMW(http.HandlerFunc(d.Payments.CreateTelegramPayment)))

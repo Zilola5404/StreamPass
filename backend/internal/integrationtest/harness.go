@@ -24,14 +24,15 @@ import (
 	relaysvc "streampass/backend/internal/application/relay"
 	rulesvc "streampass/backend/internal/application/rule"
 	telemetrysvc "streampass/backend/internal/application/telemetry"
+	"streampass/backend/internal/domain/subscription"
 	"streampass/backend/internal/domain/user"
 	"streampass/backend/internal/infrastructure/http/handler"
 	"streampass/backend/internal/infrastructure/http/router"
 	"streampass/backend/internal/infrastructure/postgres"
 	"streampass/backend/internal/infrastructure/security"
+	apperrors "streampass/shared/errors"
 	"streampass/shared/idgen"
 	"streampass/shared/logger"
-	apperrors "streampass/shared/errors"
 )
 
 const (
@@ -91,9 +92,9 @@ func StartPostgres(t *testing.T) *sql.DB {
 	)
 
 	db, err := postgres.Open(postgres.PoolConfig{
-		DSN:          dsn,
-		MaxOpenConns: 5,
-		MaxIdleConns: 2,
+		DSN:             dsn,
+		MaxOpenConns:    5,
+		MaxIdleConns:    2,
 		ConnMaxLifetime: time.Minute,
 	})
 	if err != nil {
@@ -241,13 +242,15 @@ func NewTestHandler(t *testing.T, db *sql.DB) (http.Handler, *fakePayments) {
 	telemetryRepo := postgres.NewTelemetryRepository(db)
 	appConfigRepo := postgres.NewAppConfigRepository(db)
 	paymentRepo := postgres.NewPaymentRepository(db)
+	orderRepo := postgres.NewOrderRepository(db)
 	exclusionRepo := postgres.NewExclusionRepository(db)
 	diagRepo := postgres.NewDiagRepository(db)
 
 	hasher := security.NewArgon2Hasher()
 	tokens := security.NewJWTTokenIssuer(testJWTSecret, 15*time.Minute, 720*time.Hour)
 
-	registerUC := authsvc.NewRegisterUseCase(userRepo, hasher, idGen{}, authsvc.SystemClock{}, log)
+	registerUC := authsvc.NewRegisterUseCase(userRepo, hasher, idGen{}, authsvc.SystemClock{}, log).
+		WithTrialHours(authsvc.DefaultTrialHours)
 	loginUC := authsvc.NewLoginUseCase(userRepo, deviceRepo, hasher, tokens, sessions, authsvc.SystemClock{}, 3, log)
 	logoutUC := authsvc.NewLogoutUseCase(tokens, sessions, log)
 	refreshUC := authsvc.NewRefreshUseCase(tokens, sessions, log)
@@ -263,9 +266,10 @@ func NewTestHandler(t *testing.T, db *sql.DB) (http.Handler, *fakePayments) {
 		authsvc.NewRevokeDeviceUseCase(deviceRepo, sessions, log),
 	)
 
-	billingService := billingsvc.NewService(userRepo, paymentRepo, payments, []billingsvc.Plan{
-		{Code: "month", Title: "Месяц", AmountRUB: 299, PeriodDays: 30},
-		{Code: "year", Title: "Год", AmountRUB: 2990, PeriodDays: 365},
+	billingService := billingsvc.NewService(userRepo, paymentRepo, orderRepo, payments, []billingsvc.Plan{
+		{Code: subscription.PlanPersonalBasic, Title: "Personal Basic", AmountRUB: 299, PeriodDays: 30, MaxDevices: 2, MaxUsers: 1},
+		{Code: subscription.PlanPersonalPro, Title: "Personal Pro", AmountRUB: 499, PeriodDays: 30, MaxDevices: 5, MaxUsers: 1},
+		{Code: subscription.PlanBusiness, Title: "Business", AmountRUB: 1490, PeriodDays: 30, MaxDevices: 5, MaxUsers: 5},
 	}, billingsvc.SystemClock{}, log)
 
 	adminUserService := adminsvc.NewUserService(userRepo, sessions, auditRepo, adminsvc.SystemClock{}, log)
@@ -273,7 +277,7 @@ func NewTestHandler(t *testing.T, db *sql.DB) (http.Handler, *fakePayments) {
 	h := router.New(router.Deps{
 		Auth:            handler.NewAuthHandler(authService),
 		Rule:            handler.NewRuleHandler(rulesvc.NewService(ruleRepo, rulesvc.SystemClock{}, log)),
-		Relay:           handler.NewRelayHandler(relaysvc.NewService(relayRepo, log)),
+		Relay:           handler.NewRelayHandler(relaysvc.NewService(relayRepo, log), billingService),
 		Telemetry:       handler.NewTelemetryHandler(telemetrysvc.NewService(telemetryRepo, telemetrysvc.SystemClock{}, log)),
 		Config:          handler.NewConfigHandler(configsvcpkg.NewService(appConfigRepo, configsvcpkg.SystemClock{}, log)),
 		Billing:         handler.NewBillingHandler(billingService, ""),

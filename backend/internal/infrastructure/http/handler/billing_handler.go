@@ -3,6 +3,7 @@ package handler
 import (
 	"crypto/subtle"
 	"net/http"
+	"strings"
 
 	billingsvc "streampass/backend/internal/application/billing"
 	httpx "streampass/backend/internal/infrastructure/http"
@@ -15,6 +16,8 @@ import (
 type BillingHandler struct {
 	svc           *billingsvc.Service
 	webhookSecret string
+	// plategaAuth verifies X-MerchantId / X-Secret on Platega callbacks (optional).
+	plategaAuth func(merchantID, secret string) bool
 }
 
 // NewBillingHandler builds the Billing HTTP handler.
@@ -24,12 +27,64 @@ func NewBillingHandler(svc *billingsvc.Service, webhookSecret string) *BillingHa
 	return &BillingHandler{svc: svc, webhookSecret: webhookSecret}
 }
 
+// SetPlategaAuth enables Platega callback header verification.
+func (h *BillingHandler) SetPlategaAuth(fn func(merchantID, secret string) bool) {
+	h.plategaAuth = fn
+}
+
 type createPaymentRequest struct {
 	PlanCode string `json:"plan_code"`
+	OrderID  string `json:"order_id"`
 }
 
 type createPaymentResponse struct {
 	ConfirmationURL string `json:"confirmation_url"`
+	OrderID         string `json:"order_id,omitempty"`
+}
+
+type createOrderRequest struct {
+	Resume   bool   `json:"resume_checkout"`
+	PlanCode string `json:"plan_code"`
+}
+
+type createOrderResponse struct {
+	OrderID    string `json:"order_id"`
+	PlanCode   string `json:"plan_code"`
+	AmountRUB  int64  `json:"amount_rub"`
+	PeriodDays int    `json:"period_days"`
+	Currency   string `json:"currency"`
+	Status     string `json:"status"`
+}
+
+// CreateOrder handles "POST /orders" (authenticated) — BILLING-001.
+func (h *BillingHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		httpx.WriteError(w, httpx.ErrUnauthenticated())
+		return
+	}
+	var req createOrderRequest
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	create := h.svc.CreateOrder
+	if req.Resume {
+		create = h.svc.ResumeCheckoutOrder
+	}
+	order, err := create(r.Context(), userID, req.PlanCode)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, createOrderResponse{
+		OrderID:    order.ID,
+		PlanCode:   order.PlanCode,
+		AmountRUB:  order.AmountRUB,
+		PeriodDays: order.PeriodDays,
+		Currency:   order.Currency,
+		Status:     string(order.Status),
+	})
 }
 
 // CreatePayment handles "POST /payments" (authenticated).
@@ -41,15 +96,16 @@ func (h *BillingHandler) CreatePayment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req createPaymentRequest
-	// Empty body is fine — defaults to month plan.
+	// Empty body is fine — defaults to first plan.
 	_ = httpx.DecodeJSON(r, &req)
 
-	url, err := h.svc.CreatePayment(r.Context(), userID, req.PlanCode)
+	planCode := req.PlanCode
+	url, err := h.svc.CreatePaymentForOrder(r.Context(), userID, planCode, req.OrderID)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusCreated, createPaymentResponse{ConfirmationURL: url})
+	httpx.WriteJSON(w, http.StatusCreated, createPaymentResponse{ConfirmationURL: url, OrderID: req.OrderID})
 }
 
 type webhookRequest struct {
@@ -88,9 +144,57 @@ func (h *BillingHandler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusNoContent, nil)
 }
 
+type plategaCallback struct {
+	ID      string  `json:"id"`
+	Amount  float64 `json:"amount"`
+	Status  string  `json:"status"`
+	Payload string  `json:"payload"`
+}
+
+// HandlePlategaWebhook handles POST /payments/platega/webhook.
+// Activates subscription only on CONFIRMED after FetchPaymentStatus confirmation.
+func (h *BillingHandler) HandlePlategaWebhook(w http.ResponseWriter, r *http.Request) {
+	{
+		mid := r.Header.Get("X-MerchantId")
+		sec := r.Header.Get("X-Secret")
+		if h.plategaAuth == nil || !h.plategaAuth(mid, sec) {
+			httpx.WriteError(w, apperrors.New(apperrors.CodeForbidden, "invalid platega credentials"))
+			return
+		}
+	}
+	var cb plategaCallback
+	if err := httpx.DecodeJSON(r, &cb); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	status := strings.ToUpper(strings.TrimSpace(cb.Status))
+	if status != "CONFIRMED" && status != "CANCELED" && status != "CANCELLED" {
+		httpx.WriteJSON(w, http.StatusOK, map[string]string{"ok": "ignored"})
+		return
+	}
+	if cb.ID == "" {
+		httpx.WriteError(w, apperrors.New(apperrors.CodeInvalidInput, "missing transaction id"))
+		return
+	}
+	if err := h.svc.HandlePlategaUpdate(r.Context(), cb.ID, cb.Amount); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"ok": "processed"})
+}
+
 type subscriptionResponse struct {
-	Status      string  `json:"status"`
-	ActiveUntil *string `json:"active_until,omitempty"`
+	ReferralCode  string  `json:"referral_code,omitempty"`
+	Status        string  `json:"status"`
+	ActiveUntil   *string `json:"active_until,omitempty"`
+	TrialEndsAt   *string `json:"trial_ends_at,omitempty"`
+	Source        string  `json:"source,omitempty"`
+	PlanCode      string  `json:"plan_code,omitempty"`
+	DaysLeft      int     `json:"days_left"`
+	HoursLeft     int     `json:"hours_left"`
+	AccessAllowed bool    `json:"access_allowed"`
+	MaxDevices    int     `json:"max_devices,omitempty"`
+	ErrorCode     string  `json:"error_code,omitempty"`
 }
 
 // GetSubscription handles "GET /subscription" (authenticated).
@@ -107,10 +211,24 @@ func (h *BillingHandler) GetSubscription(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	resp := subscriptionResponse{Status: string(info.Status)}
+	resp := subscriptionResponse{
+		ReferralCode:  string(userID),
+		Status:        string(info.Status),
+		Source:        info.Source,
+		PlanCode:      info.PlanCode,
+		DaysLeft:      info.DaysLeft,
+		HoursLeft:     info.HoursLeft,
+		AccessAllowed: info.AccessAllowed,
+		MaxDevices:    info.MaxDevices,
+		ErrorCode:     info.ErrorCode,
+	}
 	if info.ActiveUntil != nil {
 		formatted := info.ActiveUntil.Format(httpx.TimeFormat)
 		resp.ActiveUntil = &formatted
+	}
+	if info.TrialEndsAt != nil {
+		formatted := info.TrialEndsAt.Format(httpx.TimeFormat)
+		resp.TrialEndsAt = &formatted
 	}
 	httpx.WriteJSON(w, http.StatusOK, resp)
 }
@@ -131,14 +249,17 @@ func (h *BillingHandler) CancelSubscription(w http.ResponseWriter, r *http.Reque
 }
 
 type planDTO struct {
-	Code       string `json:"code"`
-	Title      string `json:"title"`
-	AmountRUB  int64  `json:"amount_rub"`
-	PeriodDays int    `json:"period_days"`
-	Currency   string `json:"currency"`
+	Code        string `json:"code"`
+	Title       string `json:"title"`
+	AmountRUB   int64  `json:"amount_rub"`
+	PeriodDays  int    `json:"period_days"`
+	Currency    string `json:"currency"`
+	MaxDevices  int    `json:"max_devices,omitempty"`
+	MaxUsers    int    `json:"max_users,omitempty"`
+	Description string `json:"description,omitempty"`
 }
 
-// ListPlans handles "GET /plans" (authenticated — tariffs for E06).
+// ListPlans handles "GET /plans" (authenticated — tariffs for E06 / BILLING-001).
 func (h *BillingHandler) ListPlans(w http.ResponseWriter, r *http.Request) {
 	plans := h.svc.ListPlans()
 	out := make([]planDTO, 0, len(plans))
@@ -148,17 +269,21 @@ func (h *BillingHandler) ListPlans(w http.ResponseWriter, r *http.Request) {
 			cur = "RUB"
 		}
 		out = append(out, planDTO{
-			Code:       p.Code,
-			Title:      p.Title,
-			AmountRUB:  p.AmountRUB,
-			PeriodDays: p.PeriodDays,
-			Currency:   cur,
+			Code:        p.Code,
+			Title:       p.Title,
+			AmountRUB:   p.AmountRUB,
+			PeriodDays:  p.PeriodDays,
+			Currency:    cur,
+			MaxDevices:  p.MaxDevices,
+			MaxUsers:    p.MaxUsers,
+			Description: p.Description,
 		})
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 type paymentDTO struct {
+	OrderID    string `json:"order_id,omitempty"`
 	ID         string `json:"id"`
 	AmountRUB  int64  `json:"amount_rub"`
 	PeriodDays int    `json:"period_days"`
@@ -182,6 +307,7 @@ func (h *BillingHandler) ListPayments(w http.ResponseWriter, r *http.Request) {
 	for _, p := range list {
 		out = append(out, paymentDTO{
 			ID:         p.ID,
+			OrderID:    p.OrderID,
 			AmountRUB:  p.AmountRUB,
 			PeriodDays: p.PeriodDays,
 			Status:     string(p.Status),

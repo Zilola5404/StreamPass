@@ -17,8 +17,8 @@ import (
 	"syscall"
 	"time"
 
-	authsvc "streampass/backend/internal/application/auth"
 	adminsvc "streampass/backend/internal/application/admin"
+	authsvc "streampass/backend/internal/application/auth"
 	billingsvc "streampass/backend/internal/application/billing"
 	configsvcpkg "streampass/backend/internal/application/configsvc"
 	diagsvc "streampass/backend/internal/application/diag"
@@ -27,9 +27,11 @@ import (
 	relaysvc "streampass/backend/internal/application/relay"
 	rulesvc "streampass/backend/internal/application/rule"
 	telemetrysvc "streampass/backend/internal/application/telemetry"
+	"streampass/backend/internal/domain/subscription"
 	"streampass/backend/internal/domain/user"
 	"streampass/backend/internal/infrastructure/http/handler"
 	"streampass/backend/internal/infrastructure/http/router"
+	"streampass/backend/internal/infrastructure/payment/platega"
 	"streampass/backend/internal/infrastructure/payment/telegram"
 	"streampass/backend/internal/infrastructure/payment/yookassa"
 	"streampass/backend/internal/infrastructure/postgres"
@@ -127,11 +129,19 @@ func buildDeps(cfg *config.Config, db *sql.DB, redis *redisclient.Client, log *l
 	sessions := redisclient.NewSessionStore(redis)
 	resetTokens := redisclient.NewResetTokenStore(redis)
 
-	paymentProvider := yookassa.New(yookassa.Config{
+	yooProvider := yookassa.New(yookassa.Config{
 		ShopID:    cfg.StringOr("billing.yookassa_shop_id", ""),
 		SecretKey: cfg.StringOr("billing.yookassa_secret_key", ""),
 		ReturnURL: cfg.StringOr("billing.yookassa_return_url", ""),
 	})
+	// Legacy providers remain available for verification of existing payments.
+	var plategaProv *platega.Provider
+	if mid := cfg.StringOr("billing.platega_merchant_id", ""); mid != "" {
+		plategaProv = platega.New(platega.Config{
+			MerchantID: mid,
+			Secret:     cfg.StringOr("billing.platega_secret", ""),
+		})
+	}
 
 	tgBot := telegram.New(cfg.StringOr("billing.telegram_bot_token", ""))
 	starsPlans := telegram.DefaultStarsPlans()
@@ -147,16 +157,20 @@ func buildDeps(cfg *config.Config, db *sql.DB, redis *redisclient.Client, log *l
 	tgProvider := telegram.NewProvider(tgBot, starsPlans)
 
 	// --- Application services ---
-	registerUC := authsvc.NewRegisterUseCase(userRepo, hasher, idGeneratorAdapter{}, authsvc.SystemClock{}, log)
-	maxDevices := cfg.IntOr("auth.max_devices", 3)
+	registerUC := authsvc.NewRegisterUseCase(userRepo, hasher, idGeneratorAdapter{}, authsvc.SystemClock{}, log).
+		WithTrialHours(cfg.IntOr("billing.trial_hours", authsvc.DefaultTrialHours))
+	// Default device cap matches Personal Basic / trial (BILLING-002). Pro/Business raise via plan_code.
+	maxDevices := cfg.IntOr("auth.max_devices", subscription.MaxDevicesForPlan(subscription.PlanPersonalBasic))
+	if maxDevices <= 0 {
+		maxDevices = 2
+	}
 	loginUC := authsvc.NewLoginUseCase(userRepo, deviceRepo, hasher, tokens, sessions, authsvc.SystemClock{}, maxDevices, log)
 	logoutUC := authsvc.NewLogoutUseCase(tokens, sessions, log)
 	refreshUC := authsvc.NewRefreshUseCase(tokens, sessions, log)
 	getProfileUC := authsvc.NewGetProfileUseCase(userRepo, log)
 	changePasswordUC := authsvc.NewChangePasswordUseCase(userRepo, hasher, sessions, authsvc.SystemClock{}, log)
 	deleteAccountUC := authsvc.NewDeleteAccountUseCase(userRepo, sessions, log)
-	exposeReset := cfg.BoolOr("auth.expose_reset_token", true)
-	forgotPasswordUC := authsvc.NewForgotPasswordUseCase(userRepo, resetTokens, exposeReset, log)
+	forgotPasswordUC := authsvc.NewForgotPasswordUseCase(userRepo, resetTokens, false, log)
 	resetPasswordUC := authsvc.NewResetPasswordUseCase(userRepo, hasher, resetTokens, sessions, authsvc.SystemClock{}, log)
 	listDevicesUC := authsvc.NewListDevicesUseCase(deviceRepo, maxDevices, log)
 	revokeDeviceUC := authsvc.NewRevokeDeviceUseCase(deviceRepo, sessions, log)
@@ -173,44 +187,43 @@ func buildDeps(cfg *config.Config, db *sql.DB, redis *redisclient.Client, log *l
 	configService := configsvcpkg.NewService(appConfigRepo, configsvcpkg.SystemClock{}, log)
 	adminUserService := adminsvc.NewUserService(userRepo, sessions, auditRepo, adminsvc.SystemClock{}, log)
 
-	var billingPlans []billingsvc.Plan
-	if tgBot.Enabled() {
-		for _, sp := range starsPlans {
-			billingPlans = append(billingPlans, billingsvc.Plan{
-				Code: sp.Code, Title: sp.Title, AmountRUB: int64(sp.Stars),
-				PeriodDays: sp.PeriodDays, Currency: "XTR",
-			})
-		}
-	} else {
-		monthAmount := int64(cfg.IntOr("billing.plan_amount_rub", 299))
-		monthDays := cfg.IntOr("billing.plan_period_days", 30)
-		yearAmount := int64(cfg.IntOr("billing.yearly_amount_rub", int(monthAmount*10)))
-		yearDays := cfg.IntOr("billing.yearly_period_days", 365)
-		billingPlans = []billingsvc.Plan{
-			{Code: "month", Title: "Месяц", AmountRUB: monthAmount, PeriodDays: monthDays, Currency: "RUB"},
-			{Code: "year", Title: "Год", AmountRUB: yearAmount, PeriodDays: yearDays, Currency: "RUB"},
-		}
+	billingPlans := make([]billingsvc.Plan, 0, len(starsPlans))
+	for _, plan := range starsPlans {
+		billingPlans = append(billingPlans, billingsvc.Plan{
+			Code: plan.Code, Title: plan.Title, AmountRUB: int64(plan.Stars),
+			PeriodDays: plan.PeriodDays, Currency: "XTR",
+		})
 	}
-	billingService := billingsvc.NewService(userRepo, paymentRepo, paymentProvider, billingPlans, billingsvc.SystemClock{}, log)
-	if tgBot.Enabled() {
+	orderRepo := postgres.NewOrderRepository(db)
+	billingService := billingsvc.NewService(userRepo, paymentRepo, orderRepo, yooProvider, billingPlans, billingsvc.SystemClock{}, log)
+	telegramSecret := cfg.StringOr("billing.telegram_webhook_secret", "")
+	var paymentsHandler *handler.PaymentsHandler
+	if tgBot.Enabled() && telegramSecret != "" && !strings.HasPrefix(telegramSecret, "${") {
 		billingService.SetTelegramInvoicer(tgProvider)
+		paymentsService := paymentssvc.NewService(
+			billingService, tgBot, tgProvider, userRepo, paymentRepo, "", starsPlans, log,
+		)
+		paymentsHandler = handler.NewPaymentsHandler(paymentsService, telegramSecret)
 	}
-	paymentsService := paymentssvc.NewService(
-		billingService, tgBot, tgProvider, userRepo, paymentRepo,
-		cfg.StringOr("billing.usdt_trc20_address", ""),
-		starsPlans, log,
-	)
 	exclusionService := exclusionsvc.NewService(exclusionRepo, log)
 	diagService := diagsvc.NewService(diagRepo, diagsvc.SystemClock{}, log)
+
+	billingHandler := handler.NewBillingHandler(billingService, cfg.StringOr("billing.webhook_secret", ""))
+	billingService.SetCardCheckoutEnabled(false)
+	if plategaProv != nil {
+		billingHandler.SetPlategaAuth(plategaProv.VerifyCallbackHeaders)
+		billingService.SetWebhookProvider("platega", plategaProv)
+	}
+	billingService.SetWebhookProvider("yookassa", yooProvider)
 
 	return router.Deps{
 		Auth:            handler.NewAuthHandler(authService),
 		Rule:            handler.NewRuleHandler(ruleService),
-		Relay:           handler.NewRelayHandler(relayService),
+		Relay:           handler.NewRelayHandler(relayService, billingService),
 		Telemetry:       handler.NewTelemetryHandler(telemetryService),
 		Config:          handler.NewConfigHandler(configService),
-		Billing:         handler.NewBillingHandler(billingService, cfg.StringOr("billing.webhook_secret", "")),
-		Payments:        handler.NewPaymentsHandler(paymentsService, cfg.StringOr("billing.telegram_webhook_secret", "")),
+		Billing:         billingHandler,
+		Payments:        paymentsHandler,
 		Exclusion:       handler.NewExclusionHandler(exclusionService),
 		Health:          handler.NewHealthHandler(),
 		Admin:           handler.NewAdminHandler(adminUserService),
