@@ -46,7 +46,7 @@
 
   function defaultApiBase() {
     const origin = window.location.origin;
-    if (!origin || origin === "null") return "https://212-43-156-33.nip.io/api/v1";
+    if (!origin || origin === "null") return "https://194-150-220-106.nip.io/api/v1";
     return `${origin}/api/v1`;
   }
 
