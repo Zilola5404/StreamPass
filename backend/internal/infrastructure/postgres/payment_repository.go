@@ -22,7 +22,7 @@ func NewPaymentRepository(db *sql.DB) *PaymentRepository {
 }
 
 const paymentSelectCols = `
-	id, user_id, provider_id, amount_rub, period_days, status, created_at,
+	id, COALESCE(user_id, ''), provider_id, amount_rub, period_days, status, created_at,
 	COALESCE(provider, 'yookassa'), COALESCE(currency, 'RUB'),
 	telegram_user_id, COALESCE(tariff, ''), COALESCE(tx_hash, ''), paid_at,
 	COALESCE(order_id, '')`
@@ -156,6 +156,12 @@ func creditPayment(ctx context.Context, tx *sql.Tx, id, chargeID string, tgUserI
 	if err != nil {
 		return time.Time{}, false, err
 	}
+	if payment.UserID == "" {
+		if payment.Status != subscription.PaymentPending {
+			return time.Time{}, false, nil
+		}
+		return time.Time{}, false, settlePayment(ctx, tx, payment, chargeID, nil, now)
+	}
 	var expiry sql.NullTime
 	var inviter sql.NullString
 	var referralRewardedAt sql.NullTime
@@ -196,25 +202,7 @@ func creditPayment(ctx context.Context, tx *sql.Tx, id, chargeID string, tgUserI
 		payment.UserID, until, plan, now, immediate); err != nil {
 		return time.Time{}, false, err
 	}
-	if payment.OrderID != "" {
-		result, err := tx.ExecContext(ctx, `UPDATE orders SET status = $2, paid_at = COALESCE(paid_at, $5)
-			WHERE id = $1 AND user_id = $3 AND status IN ($4, $2)`,
-			payment.OrderID, subscription.OrderPaid, payment.UserID, subscription.OrderPending, now)
-		if err != nil {
-			return time.Time{}, false, err
-		}
-		count, err := result.RowsAffected()
-		if err != nil {
-			return time.Time{}, false, err
-		}
-		if count != 1 {
-			return time.Time{}, false, errors.New("payment order unavailable")
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE payments SET status = $2, paid_at = COALESCE(paid_at, $3),
-		tx_hash = COALESCE(NULLIF($4, ''), tx_hash),
-		telegram_user_id = COALESCE($5, telegram_user_id) WHERE id = $1`,
-		id, subscription.PaymentSucceeded, now, chargeID, tgUserID); err != nil {
+	if err := settlePayment(ctx, tx, payment, chargeID, tgUserID, now); err != nil {
 		return time.Time{}, false, err
 	}
 	if inviter.Valid && !referralRewardedAt.Valid && payment.PeriodDays >= 30 && payment.AmountRUB > 0 {
@@ -223,6 +211,29 @@ func creditPayment(ctx context.Context, tx *sql.Tx, id, chargeID string, tgUserI
 		}
 	}
 	return until, true, nil
+}
+
+func settlePayment(ctx context.Context, tx *sql.Tx, payment *subscription.Payment, chargeID string, tgUserID *int64, now time.Time) error {
+	if payment.OrderID != "" {
+		result, err := tx.ExecContext(ctx, `UPDATE orders SET status = $2, paid_at = COALESCE(paid_at, $5)
+			WHERE id = $1 AND user_id IS NOT DISTINCT FROM NULLIF($3, '') AND status IN ($4, $2)`,
+			payment.OrderID, subscription.OrderPaid, payment.UserID, subscription.OrderPending, now)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if count != 1 {
+			return errors.New("payment order unavailable")
+		}
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE payments SET status = $2, paid_at = COALESCE(paid_at, $3),
+		tx_hash = COALESCE(NULLIF($4, ''), tx_hash),
+		telegram_user_id = COALESCE($5, telegram_user_id) WHERE id = $1`,
+		payment.ID, subscription.PaymentSucceeded, now, chargeID, tgUserID)
+	return err
 }
 
 // creditReferralBonus shares the payment transaction and serializes awards
@@ -327,6 +338,9 @@ func (r *PaymentRepository) Refund(ctx context.Context, id string, now time.Time
 				return false, err
 			}
 		}
+		return true, tx.Commit()
+	}
+	if payment.UserID == "" {
 		return true, tx.Commit()
 	}
 	userID := payment.UserID

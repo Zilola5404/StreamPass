@@ -55,7 +55,7 @@ func (r *OrderRepository) ResumeOrCreate(ctx context.Context, o *subscription.Or
 // FindByID loads an order by id.
 func (r *OrderRepository) FindByID(ctx context.Context, id string) (*subscription.Order, error) {
 	const q = `
-		SELECT id, user_id, plan_code, amount_rub, period_days, currency, status, created_at, paid_at
+		SELECT id, COALESCE(user_id, ''), plan_code, amount_rub, period_days, currency, status, created_at, paid_at
 		FROM orders WHERE id = $1`
 	var o subscription.Order
 	var paidAt sql.NullTime

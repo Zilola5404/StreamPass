@@ -299,7 +299,7 @@ func (r *UserRepository) UpdatePasswordHash(ctx context.Context, id user.ID, pas
 	return nil
 }
 
-// Delete removes the user and cascading payment rows in one transaction.
+// Delete removes the account and personal data, keeping unlinked financial records.
 func (r *UserRepository) Delete(ctx context.Context, id user.ID) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -307,14 +307,12 @@ func (r *UserRepository) Delete(ctx context.Context, id user.ID) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.ExecContext(ctx, `DELETE FROM payments WHERE user_id = $1`, id); err != nil {
-		return apperrors.Wrap(apperrors.CodeInternal, "failed to delete user payments", err)
+	if _, err := tx.ExecContext(ctx, `UPDATE payments SET telegram_user_id = NULL WHERE user_id = $1`, id); err != nil {
+		return apperrors.Wrap(apperrors.CodeInternal, "failed to remove payment account identifiers", err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM orders WHERE user_id = $1`, id); err != nil {
-		return apperrors.Wrap(apperrors.CodeInternal, "failed to delete user orders", err)
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM user_devices WHERE user_id = $1`, id); err != nil {
-		return apperrors.Wrap(apperrors.CodeInternal, "failed to delete user devices", err)
+	if _, err := tx.ExecContext(ctx, `UPDATE admin_audit_log SET target_id = '', detail = detail - 'email'
+		WHERE target_type = 'user' AND target_id = $1`, id); err != nil {
+		return apperrors.Wrap(apperrors.CodeInternal, "failed to anonymize audit records", err)
 	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, id)
 	if err != nil {

@@ -211,6 +211,10 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusNoContent, nil)
 }
 
+type deleteAccountRequest struct {
+	Password string `json:"current_password"`
+}
+
 // DeleteAccount handles "DELETE /me" (authenticated).
 func (h *AuthHandler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 	userID, ok := middleware.UserIDFromContext(r.Context())
@@ -218,7 +222,12 @@ func (h *AuthHandler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, httpx.ErrUnauthenticated())
 		return
 	}
-	if err := h.svc.DeleteAccount.Execute(r.Context(), userID); err != nil {
+	var req deleteAccountRequest
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if err := h.svc.DeleteAccount.Execute(r.Context(), userID, req.Password); err != nil {
 		httpx.WriteError(w, err)
 		return
 	}

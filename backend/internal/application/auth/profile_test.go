@@ -213,8 +213,11 @@ func TestChangePasswordAndDelete(t *testing.T) {
 	if err := chg.Execute(context.Background(), "u1", "oldpass12", "newerpass"); err != nil {
 		t.Fatal(err)
 	}
-	del := auth.NewDeleteAccountUseCase(users, sessions, log)
-	if err := del.Execute(context.Background(), "u1"); err != nil {
+	del := auth.NewDeleteAccountUseCase(users, plainHasher{}, sessions, log)
+	if err := del.Execute(context.Background(), "u1", "oldpass12"); err == nil {
+		t.Fatal("wrong password permitted account deletion")
+	}
+	if err := del.Execute(context.Background(), "u1", "newerpass"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := users.FindByID(context.Background(), "u1"); err == nil {

@@ -99,18 +99,32 @@ func (uc *ChangePasswordUseCase) Execute(ctx context.Context, userID user.ID, cu
 // DeleteAccountUseCase implements DELETE /me.
 type DeleteAccountUseCase struct {
 	repo     user.Repository
+	hasher   PasswordHasher
 	sessions user.SessionStore
 	log      *logger.Logger
 }
 
 // NewDeleteAccountUseCase wires the use case.
-func NewDeleteAccountUseCase(repo user.Repository, sessions user.SessionStore, log *logger.Logger) *DeleteAccountUseCase {
-	return &DeleteAccountUseCase{repo: repo, sessions: sessions, log: log.With("delete_account")}
+func NewDeleteAccountUseCase(repo user.Repository, hasher PasswordHasher, sessions user.SessionStore, log *logger.Logger) *DeleteAccountUseCase {
+	return &DeleteAccountUseCase{repo: repo, hasher: hasher, sessions: sessions, log: log.With("delete_account")}
 }
 
 // Execute permanently deletes the account and revokes sessions.
-func (uc *DeleteAccountUseCase) Execute(ctx context.Context, userID user.ID) error {
-	_ = uc.sessions.RevokeAll(ctx, userID)
+func (uc *DeleteAccountUseCase) Execute(ctx context.Context, userID user.ID, password string) error {
+	if password == "" {
+		return apperrors.New(apperrors.CodeInvalidInput, "Введите текущий пароль")
+	}
+	account, err := uc.repo.FindByID(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if !uc.hasher.Verify(account.PasswordHash, password) {
+		return apperrors.New(apperrors.CodeUnauthorized, "Текущий пароль неверный")
+	}
+	if err := uc.sessions.RevokeAll(ctx, userID); err != nil {
+		uc.log.Error(ctx, err)
+		return apperrors.Wrap(apperrors.CodeUnavailable, "Не удалось завершить сеансы аккаунта", err)
+	}
 	if err := uc.repo.Delete(ctx, userID); err != nil {
 		uc.log.Error(ctx, err)
 		return err

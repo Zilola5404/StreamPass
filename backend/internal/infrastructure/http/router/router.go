@@ -99,7 +99,7 @@ func New(d Deps) http.Handler {
 	// must never be reachable without a valid access token.
 	mux.Handle(v1("GET /me"), authMW(http.HandlerFunc(d.Auth.GetProfile)))
 	mux.Handle(v1("PUT /me/password"), authMW(http.HandlerFunc(d.Auth.ChangePassword)))
-	mux.Handle(v1("DELETE /me"), authMW(http.HandlerFunc(d.Auth.DeleteAccount)))
+	mux.Handle(v1("DELETE /me"), strictLimiter.Middleware()(authMW(http.HandlerFunc(d.Auth.DeleteAccount))))
 	mux.Handle(v1("GET /me/devices"), authMW(http.HandlerFunc(d.Auth.ListDevices)))
 	mux.Handle(v1("DELETE /me/devices/{id}"), authMW(http.HandlerFunc(d.Auth.RevokeDevice)))
 	mux.Handle(v1("GET /servers"), authMW(http.HandlerFunc(d.Relay.ListAvailable)))

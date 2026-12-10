@@ -112,6 +112,28 @@ void main() {
     expect(await service.storedRefreshToken, 'refresh-abc');
   });
 
+  test('account deletion sends the current password and clears the session', () async {
+    final service = AuthService(
+      baseUrl: 'https://example.com/api/v1',
+      client: _MockClient((request) async {
+        expect(request.method, 'DELETE');
+        expect(request.url.path, endsWith('/me'));
+        expect(jsonDecode((request as http.Request).body), {
+          'current_password': 'current-pass',
+        });
+        return http.Response('', 204);
+      }),
+      tokenStorage: TokenStorage.inMemory({
+        'sp_refresh_token': 'refresh-abc',
+        'sp_access_token': 'access-abc',
+        'sp_access_expires_at': '2099-01-01T00:00:00Z',
+      }),
+    );
+
+    expect((await service.deleteAccount('current-pass')).success, isTrue);
+    expect(await service.storedRefreshToken, isNull);
+  });
+
   test('ensureValidSession refreshes when access token expiry passed', () async {
     final client = _MockClient((request) async {
       return http.Response(

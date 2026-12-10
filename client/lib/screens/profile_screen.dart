@@ -35,6 +35,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final _newPass = TextEditingController();
   final _confirmPass = TextEditingController();
   bool _changingPass = false;
+  bool _deleting = false;
 
   @override
   void initState() {
@@ -151,52 +152,64 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _deleteAccount() async {
-    final first = await showDialog<bool>(
+    var passwordInput = '';
+    final password = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        title: const Text('Удалить аккаунт?'),
-        content: const Text(
-          'Все данные аккаунта будут удалены. Это действие нельзя отменить.',
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          title: const Text('Удалить аккаунт?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Профиль и доступ будут удалены. Записи об оплате сохранятся без связи с аккаунтом.',
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                autofocus: true,
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: const InputDecoration(labelText: 'Текущий пароль'),
+                onChanged: (value) => update(() => passwordInput = value),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+              onPressed: passwordInput.isEmpty
+                  ? null
+                  : () => Navigator.pop(ctx, passwordInput),
+              child: const Text('Удалить'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Продолжить', style: TextStyle(color: AppColors.danger)),
-          ),
-        ],
       ),
     );
-    if (first != true || !mounted) return;
+    if (password == null || !mounted) return;
 
-    final second = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        title: const Text('Подтвердите удаление'),
-        content: const Text('Удалить аккаунт безвозвратно?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Удалить'),
-          ),
-        ],
-      ),
-    );
-    if (second != true || !mounted) return;
-
-    try {
-      await VpnChannel.disconnect();
-    } catch (_) {}
-    final result = await widget.authService.deleteAccount();
+    setState(() => _deleting = true);
+    final result = await widget.authService.deleteAccount(password);
     if (!mounted) return;
     if (result.success) {
+      try {
+        await VpnChannel.disconnect();
+      } catch (_) {
+        // Continue signing out if the native tunnel reports an error.
+      }
+      if (!mounted) return;
       navigateToLogin(context, widget.authService, widget.api);
     } else {
-      setState(() => _error = result.error ?? 'Не удалось удалить аккаунт');
+      setState(() {
+        _deleting = false;
+        _error = result.error ?? 'Не удалось удалить аккаунт';
+      });
     }
   }
 
@@ -333,7 +346,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ],
                 const Divider(height: 48),
                 OutlinedButton(
-                  onPressed: _deleteAccount,
+                  onPressed: _deleting ? null : _deleteAccount,
                   style: OutlinedButton.styleFrom(
                     foregroundColor: AppColors.danger,
                     side: const BorderSide(color: AppColors.danger),

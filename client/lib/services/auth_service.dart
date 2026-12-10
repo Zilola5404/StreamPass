@@ -338,7 +338,7 @@ class AuthService {
     }
   }
 
-  Future<AuthResult> deleteAccount() async {
+  Future<AuthResult> deleteAccount(String password) async {
     if (!await ensureValidSession()) {
       return AuthResult(success: false, error: 'Сессия истекла. Войдите снова.');
     }
@@ -350,6 +350,7 @@ class AuthService {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer $token',
         },
+        body: jsonEncode({'current_password': password}),
       );
       if (res.statusCode == 204 || res.statusCode == 200) {
         await clearSession();

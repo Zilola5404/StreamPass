@@ -219,7 +219,7 @@ func buildDeps(ctx context.Context, cfg *config.Config, db *sql.DB, redis *redis
 	refreshUC := authsvc.NewRefreshUseCase(tokens, sessions, log)
 	getProfileUC := authsvc.NewGetProfileUseCase(userRepo, log)
 	changePasswordUC := authsvc.NewChangePasswordUseCase(userRepo, hasher, sessions, authsvc.SystemClock{}, log)
-	deleteAccountUC := authsvc.NewDeleteAccountUseCase(userRepo, sessions, log)
+	deleteAccountUC := authsvc.NewDeleteAccountUseCase(userRepo, hasher, sessions, log)
 	forgotPasswordUC := authsvc.NewForgotPasswordUseCase(userRepo, resetTokens, resetMailer, log)
 	go forgotPasswordUC.RunDelivery(ctx)
 	resetPasswordUC := authsvc.NewResetPasswordUseCase(userRepo, hasher, resetTokens, sessions, authsvc.SystemClock{}, log)

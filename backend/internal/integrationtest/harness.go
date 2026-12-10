@@ -276,7 +276,7 @@ func newTestHandler(t *testing.T, db *sql.DB, access *relaysvc.Access) (http.Han
 		registerUC, loginUC, logoutUC, refreshUC,
 		authsvc.NewGetProfileUseCase(userRepo, log),
 		authsvc.NewChangePasswordUseCase(userRepo, hasher, sessions, authsvc.SystemClock{}, log),
-		authsvc.NewDeleteAccountUseCase(userRepo, sessions, log),
+		authsvc.NewDeleteAccountUseCase(userRepo, hasher, sessions, log),
 		authsvc.NewForgotPasswordUseCase(userRepo, resetTokens, nil, log),
 		authsvc.NewResetPasswordUseCase(userRepo, hasher, resetTokens, sessions, authsvc.SystemClock{}, log),
 		authsvc.NewListDevicesUseCase(deviceRepo, 3, log),

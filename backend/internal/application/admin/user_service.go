@@ -109,7 +109,7 @@ func (s *UserService) GrantPremium(ctx context.Context, actor, userID string, da
 	}
 	_ = s.audit.Append(ctx, &user.AuditEntry{
 		Actor: actor, Action: "grant_premium", TargetType: "user", TargetID: string(u.ID),
-		Detail: map[string]any{"email": u.Email, "days": days, "until": until.Format(time.RFC3339)},
+		Detail:    map[string]any{"days": days, "until": until.Format(time.RFC3339)},
 		CreatedAt: now,
 	})
 	u.SubscriptionActiveUntil = &until
@@ -133,7 +133,7 @@ func (s *UserService) RevokePremium(ctx context.Context, actor, userID string) (
 	}
 	_ = s.audit.Append(ctx, &user.AuditEntry{
 		Actor: actor, Action: "revoke_premium", TargetType: "user", TargetID: string(u.ID),
-		Detail: map[string]any{"email": u.Email}, CreatedAt: now,
+		CreatedAt: now,
 	})
 	return &UserSummary{
 		ID: u.ID, Email: u.Email, CreatedAt: u.CreatedAt,
@@ -161,7 +161,7 @@ func (s *UserService) BanUser(ctx context.Context, actor, userID string) (*UserS
 	}
 	_ = s.audit.Append(ctx, &user.AuditEntry{
 		Actor: actor, Action: "ban_user", TargetType: "user", TargetID: string(u.ID),
-		Detail: map[string]any{"email": u.Email}, CreatedAt: now,
+		CreatedAt: now,
 	})
 	return &UserSummary{
 		ID: u.ID, Email: u.Email, CreatedAt: u.CreatedAt,
@@ -182,7 +182,7 @@ func (s *UserService) UnbanUser(ctx context.Context, actor, userID string) (*Use
 	}
 	_ = s.audit.Append(ctx, &user.AuditEntry{
 		Actor: actor, Action: "unban_user", TargetType: "user", TargetID: string(u.ID),
-		Detail: map[string]any{"email": u.Email}, CreatedAt: now,
+		CreatedAt: now,
 	})
 	u.BannedAt = nil
 	return &UserSummary{

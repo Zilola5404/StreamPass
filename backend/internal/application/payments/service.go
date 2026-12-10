@@ -82,7 +82,7 @@ func (s *Service) handlePreCheckout(ctx context.Context, q *tg.PreCheckoutQuery)
 	}
 	payment, err := s.payments.FindByID(ctx, q.InvoicePayload)
 	ok := err == nil && matchesTelegramInvoice(payment, q.Currency, q.TotalAmount) &&
-		payment.Status == subscription.PaymentPending
+		payment.UserID != "" && payment.Status == subscription.PaymentPending
 	errMsg := ""
 	if !ok {
 		errMsg = "Счёт недействителен. Создайте новый счёт в StreamPass."
@@ -134,7 +134,7 @@ func (s *Service) handleSuccessfulPayment(ctx context.Context, msg *tg.Message) 
 		s.log.Error(ctx, err)
 		return err
 	}
-	if s.bot != nil && msg.Chat != nil {
+	if s.bot != nil && msg.Chat != nil && !until.IsZero() {
 		text := fmt.Sprintf("Оплата получена. Подписка активирована до %02d.%02d.%04d.",
 			until.Day(), int(until.Month()), until.Year())
 		_ = s.bot.SendMessage(ctx, msg.Chat.ID, text)
