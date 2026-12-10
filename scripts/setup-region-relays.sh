@@ -9,6 +9,8 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
 AUTH_PASSWORD="${AUTH_PASSWORD:?Set AUTH_PASSWORD}"
 OBFS_PASSWORD="${OBFS_PASSWORD:?Set OBFS_PASSWORD}"
 HOST_IP="${HOST_IP:-$(curl -fsSL -4 ifconfig.me 2>/dev/null || echo 212.43.156.33)}"
@@ -23,6 +25,7 @@ if [[ ! -f /etc/hysteria/cert.pem || ! -f /etc/hysteria/key.pem ]]; then
 fi
 
 mkdir -p /etc/hysteria/regions
+install -m 0644 "$SCRIPT_DIR/relay-egress.acl" /etc/hysteria/relay-egress.acl
 
 declare -A PORTS=(
   [de]=8443
@@ -60,6 +63,9 @@ obfs:
 bandwidth:
   up: 1 gbps
   down: 1 gbps
+
+acl:
+  file: /etc/hysteria/relay-egress.acl
 EOF
 
   cat >"/etc/systemd/system/${unit}.service" <<EOF

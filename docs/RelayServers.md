@@ -93,6 +93,8 @@ WHERE id = 'nl-amsterdam-1';
 ## Установка native Hysteria
 
 Скрипт: `scripts/setup-relay-hysteria.sh` — чистый StreamPass relay без Hiddify.
+Храните рядом с установочным скриптом файл `scripts/relay-egress.acl`.
+Он закрывает доступ из туннеля к локальным сервисам, частным сетям и TCP-порту 25.
 
 ```bash
 # На Ubuntu/Debian (root). UDP 443 — Caddy держит только TCP 443.
@@ -104,8 +106,7 @@ AUTH_PASSWORD='<secret>' OBFS_PASSWORD='<secret>' LISTEN_PORT=443 bash setup-rel
 При загрузке с Windows используйте LF (не CRLF):
 
 ```powershell
-$script = (Get-Content scripts/setup-relay-hysteria.sh -Raw) -replace "`r`n","`n"
-$script | ssh root@212.43.156.33 "cat > /root/setup-relay-hysteria.sh && chmod +x /root/setup-relay-hysteria.sh"
+scp scripts/setup-relay-hysteria.sh scripts/relay-egress.acl root@194.150.220.106:/root/
 ```
 
 ## Локальная проверка клиента

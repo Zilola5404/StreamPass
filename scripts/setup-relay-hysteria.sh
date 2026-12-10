@@ -4,6 +4,8 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
 HYSTERIA_VERSION="${HYSTERIA_VERSION:-v2.6.1}"
 AUTH_PASSWORD="${AUTH_PASSWORD:?Set AUTH_PASSWORD (do not commit secrets to Git)}"
 OBFS_PASSWORD="${OBFS_PASSWORD:?Set OBFS_PASSWORD (do not commit secrets to Git)}"
@@ -33,6 +35,7 @@ chmod +x /usr/local/bin/hysteria
 /usr/local/bin/hysteria version
 
 mkdir -p /etc/hysteria
+install -m 0644 "$SCRIPT_DIR/relay-egress.acl" /etc/hysteria/relay-egress.acl
 if [[ ! -f /etc/hysteria/cert.pem ]]; then
   openssl req -x509 -nodes -newkey rsa:2048 \
     -keyout /etc/hysteria/key.pem \
@@ -59,6 +62,9 @@ obfs:
 bandwidth:
   up: 1 gbps
   down: 1 gbps
+
+acl:
+  file: /etc/hysteria/relay-egress.acl
 
 # VPS often has no working IPv6 — force IPv4 outbound so clients
 # that resolve AAAA don't get "network is unreachable" on the relay.

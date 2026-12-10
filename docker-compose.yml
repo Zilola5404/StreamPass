@@ -131,9 +131,18 @@ services:
       - prometheus
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-changeme}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-}
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://127.0.0.1:3000}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        test "$${#GF_SECURITY_ADMIN_PASSWORD}" -ge 16 || {
+          echo 'Set GRAFANA_ADMIN_PASSWORD to at least 16 characters' >&2
+          exit 1
+        }
+        exec /run.sh
     volumes:
       - ./infrastructure/grafana/provisioning:/etc/grafana/provisioning:ro
       - grafana_data:/var/lib/grafana
