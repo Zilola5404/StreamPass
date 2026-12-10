@@ -175,7 +175,7 @@ func TestAdminMutationRecordsAuthenticatedActor(t *testing.T) {
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	const email = "admin-target@example.test"
-	code, _, _ := postJSON(t, srv, "/api/v1/register", map[string]string{
+	code, registration, _ := postJSON(t, srv, "/api/v1/register", map[string]string{
 		"email": email, "password": "password123",
 	}, nil)
 	if code != http.StatusCreated {
@@ -194,6 +194,14 @@ func TestAdminMutationRecordsAuthenticatedActor(t *testing.T) {
 	if err != nil || len(entries) != 1 || !strings.HasPrefix(entries[0].Actor, "key-") ||
 		entries[0].TargetID != string(account.ID) || entries[0].Action != "grant_premium" {
 		t.Fatalf("verified actor was not recorded: %v", err)
+	}
+	if err := postgres.NewUserRepository(db).SetBanned(context.Background(), account.ID, &entries[0].CreatedAt, entries[0].CreatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := postJSON(t, srv, "/api/v1/refresh", map[string]string{
+		"refresh_token": decodeTokens(t, registration).RefreshToken,
+	}, nil); code != http.StatusForbidden {
+		t.Fatalf("refresh accepted a banned account with an active session: %d", code)
 	}
 }
 

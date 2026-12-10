@@ -43,7 +43,8 @@ func TestRefreshRotationWithRedis(t *testing.T) {
 	}
 	store := redisclient.NewSessionStore(redisclient.New(redisclient.Config{Addr: net.JoinHostPort(host, port.Port())}))
 	issuer := security.NewJWTTokenIssuer(testJWTSecret, 15*time.Minute, time.Hour)
-	refresh := auth.NewRefreshUseCase(issuer, store, logger.New("test", "error"))
+	findUser := func(_ context.Context, id user.ID) (*user.User, error) { return &user.User{ID: id}, nil }
+	refresh := auth.NewRefreshUseCase(findUser, issuer, store, logger.New("test", "error"))
 	server := httptest.NewServer(http.HandlerFunc(handler.NewAuthHandler(&auth.Service{Refresh: refresh}).Refresh))
 	t.Cleanup(server.Close)
 	const account user.ID = "rotation-test"

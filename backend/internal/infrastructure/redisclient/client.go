@@ -219,11 +219,17 @@ func (c *Client) Exists(ctx context.Context, key string) (bool, error) {
 // session count per user grows large this should switch to a Redis SET
 // tracking a user's active session keys instead.
 func (c *Client) DelPrefix(ctx context.Context, prefix string) error {
+	ctx, cancel := context.WithTimeout(ctx, c.dialTO)
+	defer cancel()
 	cn, err := c.getConn(ctx)
 	if err != nil {
 		return err
 	}
-	defer c.release(cn)
+	deadline, _ := ctx.Deadline()
+	if err := cn.nc.SetDeadline(deadline); err != nil {
+		c.discard(cn)
+		return err
+	}
 
 	cursor := "0"
 	for {
@@ -233,6 +239,7 @@ func (c *Client) DelPrefix(ctx context.Context, prefix string) error {
 			return apperrors.Wrap(apperrors.CodeUnavailable, "redis SCAN failed", err)
 		}
 		if len(reply.array) != 2 {
+			c.discard(cn)
 			return apperrors.New(apperrors.CodeUnavailable, "unexpected redis SCAN reply shape")
 		}
 		cursor = reply.array[0].str
@@ -246,6 +253,11 @@ func (c *Client) DelPrefix(ctx context.Context, prefix string) error {
 			break
 		}
 	}
+	if err := cn.nc.SetDeadline(time.Time{}); err != nil {
+		c.discard(cn)
+		return err
+	}
+	c.release(cn)
 	return nil
 }
 

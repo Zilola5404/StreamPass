@@ -66,7 +66,7 @@ func NewChangePasswordUseCase(repo user.Repository, hasher PasswordHasher, sessi
 	return &ChangePasswordUseCase{repo: repo, hasher: hasher, sessions: sessions, clock: clock, log: log.With("change_password")}
 }
 
-// Execute verifies the current password, sets a new hash, and revokes all sessions.
+// Execute verifies the current password and revokes sessions before setting a new hash.
 func (uc *ChangePasswordUseCase) Execute(ctx context.Context, userID user.ID, currentPassword, newPassword string) error {
 	if len(newPassword) < minPasswordLength {
 		return apperrors.New(apperrors.CodeInvalidInput, "password too short").
@@ -85,13 +85,13 @@ func (uc *ChangePasswordUseCase) Execute(ctx context.Context, userID user.ID, cu
 		uc.log.Error(ctx, err)
 		return apperrors.Wrap(apperrors.CodeInternal, "failed to hash password", err)
 	}
+	if err := uc.sessions.RevokeAll(ctx, userID); err != nil {
+		uc.log.Error(ctx, err)
+		return apperrors.Wrap(apperrors.CodeUnavailable, "failed to revoke sessions", err)
+	}
 	if err := uc.repo.UpdatePasswordHash(ctx, userID, hash, uc.clock.Now()); err != nil {
 		uc.log.Error(ctx, err)
 		return err
-	}
-	if err := uc.sessions.RevokeAll(ctx, userID); err != nil {
-		uc.log.Error(ctx, err)
-		return apperrors.Wrap(apperrors.CodeInternal, "failed to revoke sessions", err)
 	}
 	return nil
 }
@@ -257,10 +257,13 @@ func (uc *ResetPasswordUseCase) Execute(ctx context.Context, token, newPassword 
 		uc.log.Error(ctx, err)
 		return apperrors.Wrap(apperrors.CodeInternal, "failed to hash password", err)
 	}
+	if err := uc.sessions.RevokeAll(ctx, userID); err != nil {
+		uc.log.Error(ctx, err)
+		return apperrors.Wrap(apperrors.CodeUnavailable, "failed to revoke sessions", err)
+	}
 	if err := uc.repo.UpdatePasswordHash(ctx, userID, hash, uc.clock.Now()); err != nil {
 		uc.log.Error(ctx, err)
 		return err
 	}
-	_ = uc.sessions.RevokeAll(ctx, userID)
 	return nil
 }

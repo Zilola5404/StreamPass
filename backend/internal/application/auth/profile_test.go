@@ -2,6 +2,7 @@ package auth_test
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -104,7 +105,8 @@ func (plainHasher) Hash(p string) (string, error) { return "h:" + p, nil }
 func (plainHasher) Verify(hash, p string) bool    { return hash == "h:"+p }
 
 type memSessions struct {
-	revoked int
+	revoked   int
+	revokeErr error
 }
 
 func (m *memSessions) Store(context.Context, user.ID, user.RefreshTokenID, time.Duration) error {
@@ -119,7 +121,35 @@ func (m *memSessions) Rotate(context.Context, user.ID, user.RefreshTokenID, user
 func (m *memSessions) Revoke(context.Context, user.ID, user.RefreshTokenID) error { return nil }
 func (m *memSessions) RevokeAll(context.Context, user.ID) error {
 	m.revoked++
-	return nil
+	return m.revokeErr
+}
+
+func TestPasswordChangeAndResetStopWhenSessionRevocationFails(t *testing.T) {
+	ctx := context.Background()
+	log := logger.New("test", "error")
+	users := newMemUsers()
+	u := user.NewUser("u1", "u@example.test", "h:oldpass12", time.Now().UTC())
+	if err := users.Create(ctx, u); err != nil {
+		t.Fatal(err)
+	}
+	sessions := &memSessions{revokeErr: errors.New("test Redis failure")}
+	clock := fixedClock{t: time.Now().UTC()}
+	change := auth.NewChangePasswordUseCase(users, plainHasher{}, sessions, clock, log)
+	if err := change.Execute(ctx, u.ID, "oldpass12", "newerpass"); apperrors.CodeOf(err) != apperrors.CodeUnavailable {
+		t.Fatalf("password change error: %v", err)
+	}
+	resetTokens := newMemReset()
+	if err := resetTokens.Save(ctx, "test-reset", u.ID, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	reset := auth.NewResetPasswordUseCase(users, plainHasher{}, resetTokens, sessions, clock, log)
+	if err := reset.Execute(ctx, "test-reset", "newerpass"); apperrors.CodeOf(err) != apperrors.CodeUnavailable {
+		t.Fatalf("password reset error: %v", err)
+	}
+	stored, err := users.FindByID(ctx, u.ID)
+	if err != nil || stored.PasswordHash != "h:oldpass12" {
+		t.Fatal("password mutated despite failed revocation")
+	}
 }
 
 type memReset struct {

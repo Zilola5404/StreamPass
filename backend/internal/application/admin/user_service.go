@@ -157,13 +157,16 @@ func (s *UserService) BanUser(ctx context.Context, actor, userID string) (*UserS
 		s.log.Error(ctx, err)
 		return nil, err
 	}
-	if s.sessions != nil {
-		_ = s.sessions.RevokeAll(ctx, u.ID)
-	}
 	s.appendAudit(ctx, &user.AuditEntry{
 		Actor: actor, Action: "ban_user", TargetType: "user", TargetID: string(u.ID),
 		CreatedAt: now,
 	})
+	if s.sessions != nil {
+		if err := s.sessions.RevokeAll(ctx, u.ID); err != nil {
+			s.log.Error(ctx, err, slog.String("user_id", string(u.ID)))
+			return nil, apperrors.Wrap(apperrors.CodeUnavailable, "Аккаунт заблокирован. Повторите отзыв сеансов после восстановления Redis", err)
+		}
+	}
 	return &UserSummary{
 		ID: u.ID, Email: u.Email, CreatedAt: u.CreatedAt,
 		IsSubscriptionActive: false, Banned: true, BannedAt: &now,
@@ -175,6 +178,12 @@ func (s *UserService) UnbanUser(ctx context.Context, actor, userID string) (*Use
 	u, err := s.repo.FindByID(ctx, user.ID(userID))
 	if err != nil {
 		return nil, err
+	}
+	if u.IsBanned() && s.sessions != nil {
+		if err := s.sessions.RevokeAll(ctx, u.ID); err != nil {
+			s.log.Error(ctx, err, slog.String("user_id", string(u.ID)))
+			return nil, apperrors.Wrap(apperrors.CodeUnavailable, "failed to revoke sessions before lifting ban", err)
+		}
 	}
 	now := s.clock.Now()
 	if err := s.repo.SetBanned(ctx, u.ID, nil, now); err != nil {

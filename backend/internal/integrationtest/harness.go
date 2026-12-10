@@ -273,7 +273,7 @@ func newTestHandler(t *testing.T, db *sql.DB, access *relaysvc.Access) (http.Han
 		t.Fatal(err)
 	}
 	logoutUC := authsvc.NewLogoutUseCase(tokens, sessions, log)
-	refreshUC := authsvc.NewRefreshUseCase(tokens, sessions, log)
+	refreshUC := authsvc.NewRefreshUseCase(userRepo.FindByID, tokens, sessions, log)
 	resetTokens := newMemoryResetTokens()
 	authService := authsvc.NewService(
 		registerUC, loginUC, logoutUC, refreshUC,

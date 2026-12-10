@@ -258,7 +258,7 @@ func buildDeps(ctx context.Context, cfg *config.Config, db *sql.DB, redis *redis
 		return router.Deps{}, err
 	}
 	logoutUC := authsvc.NewLogoutUseCase(tokens, sessions, log)
-	refreshUC := authsvc.NewRefreshUseCase(tokens, sessions, log)
+	refreshUC := authsvc.NewRefreshUseCase(userRepo.FindByID, tokens, sessions, log)
 	getProfileUC := authsvc.NewGetProfileUseCase(userRepo, log)
 	changePasswordUC := authsvc.NewChangePasswordUseCase(userRepo, hasher, sessions, authsvc.SystemClock{}, log)
 	deleteAccountUC := authsvc.NewDeleteAccountUseCase(userRepo, hasher, sessions, log)

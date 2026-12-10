@@ -81,7 +81,10 @@ func (uc *RevokeDeviceUseCase) Execute(ctx context.Context, userID user.ID, devi
 		return apperrors.New(apperrors.CodeNotFound, "device not found")
 	}
 	if d.RefreshTokenID != "" {
-		_ = uc.sessions.Revoke(ctx, userID, d.RefreshTokenID)
+		if err := uc.sessions.Revoke(ctx, userID, d.RefreshTokenID); err != nil {
+			uc.log.Error(ctx, err)
+			return apperrors.Wrap(apperrors.CodeUnavailable, "failed to revoke device session", err)
+		}
 	}
 	if err := uc.devices.Delete(ctx, d.ID); err != nil {
 		uc.log.Error(ctx, err)

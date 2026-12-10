@@ -13,14 +13,15 @@ import (
 // RefreshUseCase implements "POST /refresh": mints a new access token when
 // the client presents a valid, non-revoked refresh token.
 type RefreshUseCase struct {
+	findUser func(context.Context, user.ID) (*user.User, error)
 	tokens   TokenIssuer
 	sessions user.SessionStore
 	log      *logger.Logger
 }
 
 // NewRefreshUseCase wires the use case via constructor injection.
-func NewRefreshUseCase(tokens TokenIssuer, sessions user.SessionStore, log *logger.Logger) *RefreshUseCase {
-	return &RefreshUseCase{tokens: tokens, sessions: sessions, log: log.With("refresh")}
+func NewRefreshUseCase(findUser func(context.Context, user.ID) (*user.User, error), tokens TokenIssuer, sessions user.SessionStore, log *logger.Logger) *RefreshUseCase {
+	return &RefreshUseCase{findUser: findUser, tokens: tokens, sessions: sessions, log: log.With("refresh")}
 }
 
 // AccessToken is the refresh response, including a replacement refresh token for compatible clients.
@@ -41,6 +42,16 @@ func (uc *RefreshUseCase) Execute(ctx context.Context, refreshToken string, rota
 	userID, tokenID, err := uc.tokens.ParseRefreshToken(refreshToken)
 	if err != nil {
 		return nil, apperrors.Wrap(apperrors.CodeTokenInvalid, "invalid refresh token", err)
+	}
+	account, err := uc.findUser(ctx, userID)
+	if apperrors.CodeOf(err) == apperrors.CodeNotFound {
+		return nil, apperrors.New(apperrors.CodeTokenInvalid, "refresh token revoked or expired")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if account.IsBanned() {
+		return nil, apperrors.New(apperrors.CodeForbidden, "аккаунт заблокирован")
 	}
 
 	access, accessExp, err := uc.tokens.IssueAccessToken(userID)

@@ -133,6 +133,12 @@ func (uc *LoginUseCase) Execute(ctx context.Context, in LoginInput) (*TokenPair,
 		return nil, apperrors.Wrap(apperrors.CodeInternal, "failed to issue refresh token", err)
 	}
 
+	if existing != nil && existing.RefreshTokenID != "" && existing.RefreshTokenID != refreshID {
+		if err := uc.sessions.Revoke(ctx, u.ID, existing.RefreshTokenID); err != nil {
+			uc.log.Error(ctx, err)
+			return nil, apperrors.Wrap(apperrors.CodeUnavailable, "failed to replace device session", err)
+		}
+	}
 	sessionTTL := refreshExp.Sub(uc.clock.Now())
 	if err := uc.sessions.Store(ctx, u.ID, refreshID, sessionTTL); err != nil {
 		uc.log.Error(ctx, err)
@@ -149,9 +155,6 @@ func (uc *LoginUseCase) Execute(ctx context.Context, in LoginInput) (*TokenPair,
 			LastSeenAt:     now,
 		}
 		if existing != nil {
-			if existing.RefreshTokenID != "" && existing.RefreshTokenID != refreshID {
-				_ = uc.sessions.Revoke(ctx, u.ID, existing.RefreshTokenID)
-			}
 			row.ID = existing.ID
 			row.CreatedAt = existing.CreatedAt
 			if err := uc.devices.UpdateSession(ctx, row); err != nil {
