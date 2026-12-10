@@ -1,6 +1,4 @@
-// Package diag is the operator diagnostic channel: per-flow routing
-// outcomes (site/host, dest IP, DIRECT/RELAY, latency, decision reason, speed).
-// Hostname / https://host origin only — never full URLs or page paths (ТЗ §14).
+// Package diag handles anonymous routing statistics.
 package diag
 
 import (
@@ -8,31 +6,30 @@ import (
 	"time"
 )
 
-// Event is one routing/connection diagnostic sample.
-type Event struct {
-	UserID          string
-	Proto           string // tcp | udp | dns | vpn
-	Site            string // https://host or ip://x.x.x.x (no path)
-	Host            string
-	DestIP          string
-	DestPort        int
-	Mode            string // DIRECT | RELAY | FALLBACK | DNS
-	Result          string // ok | fail | timeout | drop | slow | xfer
-	LatencyMS       int
-	Slow            bool
-	SpeedKbps       int
-	Reason          string
-	Rule            string
-	DecisionReason  string
-	ErrorCode       string
-	RelayID         string
-	ClientVersion   string
-	RecordedAt      time.Time
+// Sample is one technical measurement submitted after opt-in.
+type Sample struct {
+	RelayID   string `json:"relay_id"`
+	Proto     string `json:"proto"`
+	Mode      string `json:"mode"`
+	Result    string `json:"result"`
+	LatencyMS int    `json:"latency_ms"`
+	SpeedKbps int    `json:"speed_kbps"`
 }
 
-// Repository persists and lists diagnostic events.
+// Bucket summarizes samples for one hour.
+type Bucket struct {
+	RecordedAt time.Time `json:"recorded_at"`
+	Region     string    `json:"region"`
+	Proto      string    `json:"proto"`
+	Mode       string    `json:"mode"`
+	Result     string    `json:"result"`
+	Count      int64     `json:"count"`
+	LatencyMS  int64     `json:"latency_ms"`
+	SpeedKbps  int64     `json:"speed_kbps"`
+}
+
 type Repository interface {
-	RecordBatch(ctx context.Context, events []Event) error
-	List(ctx context.Context, userID string, limit int) ([]Event, error)
-	PurgeOlderThan(ctx context.Context, before time.Time) (int64, error)
+	RecordBatch(ctx context.Context, hour time.Time, samples []Sample) error
+	List(ctx context.Context, since time.Time, limit int) ([]Bucket, error)
+	PurgeOlderThan(ctx context.Context, before time.Time) error
 }

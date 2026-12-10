@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 import '../services/auth_service.dart';
+import '../services/settings_service.dart';
 import '../services/streampass_api.dart';
 import '../widgets/password_field.dart';
 import 'main_shell.dart';
@@ -38,16 +39,41 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         : await widget.authService.login(_emailCtrl.text.trim(), _passCtrl.text);
 
     if (!mounted) return;
-    setState(() => _loading = false);
-
     if (result.success) {
+      if (_isRegisterMode) {
+        final consent = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Отправлять диагностику?'),
+            content: const Text(
+              'StreamPass получит режим соединения, задержку и сведения о сбоях '
+              'без адресов сайтов. Выбор можно изменить в настройках.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Пропустить'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Разрешить'),
+              ),
+            ],
+          ),
+        );
+        await SettingsService().setDiagnosticsEnabled(consent == true);
+        if (!mounted) return;
+      }
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) => MainShell(api: widget.api, authService: widget.authService),
         ),
       );
     } else {
-      setState(() => _error = result.error);
+      setState(() {
+        _loading = false;
+        _error = result.error;
+      });
     }
   }
 
@@ -171,7 +197,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 ),
               Center(
                 child: TextButton(
-                  onPressed: () =>
+                  onPressed: _loading ? null : () =>
                       setState(() => _isRegisterMode = !_isRegisterMode),
                   child: Text(
                     _isRegisterMode

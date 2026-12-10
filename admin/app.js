@@ -163,7 +163,7 @@
   async function loadDiagnostics() {
     if (!el.diagBody) return;
     el.diagError.hidden = true;
-    el.diagBody.innerHTML = `<tr><td colspan="9">Загрузка…</td></tr>`;
+    el.diagBody.innerHTML = `<tr><td colspan="8">Загрузка…</td></tr>`;
     el.diagProblems.textContent = "…";
     try {
       const limit = Number(el.diagLimit?.value || 100);
@@ -175,8 +175,8 @@
       const problemMap = new Map();
       for (const e of events) {
         if (!e.result || e.result === "ok" || e.result === "xfer") continue;
-        const key = `${e.site || e.host || e.dest_ip || "?"} | ${e.reason || e.result}`;
-        problemMap.set(key, (problemMap.get(key) || 0) + 1);
+        const key = `${e.region || "Без региона"} | ${e.mode} | ${e.result}`;
+        problemMap.set(key, (problemMap.get(key) || 0) + (e.count || 0));
       }
       const top = [...problemMap.entries()]
         .sort((a, b) => b[1] - a[1])
@@ -184,25 +184,19 @@
         .map(([k, n]) => `${n}×  ${k}`);
       el.diagProblems.textContent = top.length ? top.join("\n") : "Проблем в выборке нет";
       el.diagBody.innerHTML = events
-        .map((e) => {
-          const site = esc(e.site || e.host || "");
-          const ip = esc(`${e.dest_ip || ""}:${e.dest_port || ""}`);
-          const rule = esc([e.rule, e.decision_reason].filter(Boolean).join(" / "));
-          return `<tr>
+        .map((e) => `<tr>
             <td class="mono">${esc(e.recorded_at || "")}</td>
-            <td>${site}</td>
-            <td class="mono">${ip}</td>
+            <td>${esc(e.region || "—")}</td>
+            <td>${esc(e.proto || "")}</td>
             <td>${esc(e.mode || "")}</td>
-            <td>${esc(e.result || "")}${e.slow ? " 🐢" : ""}</td>
+            <td>${esc(e.result || "")}</td>
+            <td class="mono">${esc(e.count ?? "")}</td>
             <td class="mono">${esc(e.latency_ms ?? "")}</td>
             <td class="mono">${esc(e.speed_kbps ?? "")}</td>
-            <td class="mono">${rule}</td>
-            <td>${esc(e.reason || e.error_code || "")}</td>
-          </tr>`;
-        })
+          </tr>`)
         .join("");
       if (!events.length) {
-        el.diagBody.innerHTML = `<tr><td colspan="9">Нет событий</td></tr>`;
+        el.diagBody.innerHTML = `<tr><td colspan="8">Нет измерений</td></tr>`;
       }
     } catch (err) {
       el.diagError.hidden = false;

@@ -200,7 +200,7 @@
             <h2 style="margin:0;flex:1">Diagnostics</h2>
             <button id="diag-refresh" type="button" class="ghost">Обновить</button>
           </div>
-          <p class="muted">Последние события маршрутизации с клиентов (<code>GET /admin/diag</code>). Домен/IP/DIRECT|RELAY/задержка/причина — без полных URL.</p>
+          <p class="muted">Почасовые сводки диагностики от клиентов, разрешивших отправку.</p>
           <p id="diag-error" class="error" hidden></p>
           <div class="row-actions" style="gap:0.75rem;margin-bottom:0.75rem">
             <label>limit <input id="diag-limit" type="number" value="100" min="1" max="500" style="width:5rem" /></label>
@@ -210,20 +210,19 @@
           </div>
           <h3>Топ проблем</h3>
           <pre id="diag-problems" class="mono panel"></pre>
-          <h3>События</h3>
+          <h3>Почасовые сводки</h3>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Time</th>
-                  <th>Site</th>
-                  <th>IP</th>
-                  <th>Via</th>
-                  <th>Result</th>
-                  <th>ms</th>
-                  <th>kbps</th>
-                  <th>Rule / Decision</th>
-                  <th>Reason</th>
+                  <th>Час</th>
+                  <th>Регион</th>
+                  <th>Протокол</th>
+                  <th>Маршрут</th>
+                  <th>Результат</th>
+                  <th>Измерений</th>
+                  <th>Среднее, мс</th>
+                  <th>Среднее, кбит/с</th>
                 </tr>
               </thead>
               <tbody id="diag-body"></tbody>

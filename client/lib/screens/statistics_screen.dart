@@ -191,7 +191,7 @@ class StatisticsScreenState extends State<StatisticsScreen>
                 ],
                 const SizedBox(height: 16),
                 Text(
-                  'Мы не сохраняем адреса сайтов и историю просмотров — только технические параметры соединения.',
+                  'С твоего согласия StreamPass передаёт технические параметры соединения. Адреса сайтов остаются в локальном журнале диагностики.',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: AppColors.textSecondary,
                       ),

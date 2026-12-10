@@ -194,12 +194,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onChanged: _updateAutoRelay,
               ),
               SwitchListTile(
-                title: const Text('Диагностика трафика'),
-                subtitle: const Text('Отправлять маршруты/задержки на сервер (без URL страниц)'),
+                title: const Text('Отправлять диагностику'),
+                subtitle: const Text('Режим соединения, задержка и число сбоев. Адреса сайтов не отправляются.'),
                 value: _settings.diagnosticsEnabled,
                 activeColor: AppColors.accent,
                 onChanged: (v) async {
                   await _service.setDiagnosticsEnabled(v);
+                  if (!mounted) return;
                   setState(() => _settings = _settings.copyWith(diagnosticsEnabled: v));
                 },
               ),

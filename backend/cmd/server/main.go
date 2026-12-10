@@ -57,7 +57,8 @@ func run() error {
 	}
 
 	log := logger.New("backend", cfg.StringOr("server.log_level", "info"))
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
 	db, err := postgres.Open(postgres.PoolConfig{
 		DSN:             buildPostgresDSN(cfg),
@@ -80,6 +81,7 @@ func run() error {
 	})
 
 	deps := buildDeps(cfg, db, redis, log)
+	go deps.Diag.RunRetention(ctx)
 
 	if tg := telegram.New(cfg.StringOr("billing.telegram_bot_token", "")); tg.Enabled() {
 		publicURL := strings.TrimRight(cfg.StringOr("billing.public_url", ""), "/")

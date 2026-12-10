@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -39,7 +40,7 @@ class AppSettings {
     this.preferredRegion = '',
     this.preferredServerId = '',
     this.bypassPackages = const [],
-    this.diagnosticsEnabled = true,
+    this.diagnosticsEnabled = false,
     this.networkMode = 'split',
     this.mtu = 1400,
     this.blockUdp443 = false,
@@ -97,7 +98,8 @@ class SettingsService {
   static const _kPreferredRegion = 'sp_preferred_region';
   static const _kPreferredServer = 'sp_preferred_server';
   static const _kBypassPackages = 'sp_bypass_packages';
-  static const _kDiagnostics = 'sp_diagnostics_enabled';
+  static const _kDiagnostics = 'sp_diagnostics_consent_v2';
+  static final diagnosticsChanged = ValueNotifier<bool?>(null);
   static const _kNetworkMode = 'sp_network_mode';
   static const _kMtu = 'sp_mtu';
   static const _kBlockUdp443 = 'sp_block_udp443';
@@ -136,7 +138,7 @@ class SettingsService {
       preferredRegion: prefs.getString(_kPreferredRegion) ?? '',
       preferredServerId: prefs.getString(_kPreferredServer) ?? '',
       bypassPackages: bypassPackages,
-      diagnosticsEnabled: prefs.getBool(_kDiagnostics) ?? true,
+      diagnosticsEnabled: prefs.getBool(_kDiagnostics) ?? false,
       networkMode: mode,
       mtu: mtu,
       blockUdp443: prefs.getBool(_kBlockUdp443) ?? false,
@@ -187,8 +189,10 @@ class SettingsService {
     await prefs.setString(_kBypassPackages, jsonEncode(packages));
   }
 
-  Future<void> setDiagnosticsEnabled(bool value) async =>
-      (await SharedPreferences.getInstance()).setBool(_kDiagnostics, value);
+  Future<void> setDiagnosticsEnabled(bool value) async {
+    await (await SharedPreferences.getInstance()).setBool(_kDiagnostics, value);
+    diagnosticsChanged.value = value;
+  }
 
   Future<void> setNetworkMode(String mode) async =>
       (await SharedPreferences.getInstance()).setString(_kNetworkMode, mode);

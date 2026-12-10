@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:collection';
 
-import '../build_info.dart';
 import 'connection_log.dart';
 import 'native_connect_log.dart';
 import 'streampass_api.dart';
@@ -9,7 +8,7 @@ import 'streampass_api.dart';
 /// Parses Go-core `[diag]` / `[route]` lines from the on-device connect log
 /// and uploads batches to `POST /api/v1/diag`.
 ///
-/// Stores hostname / https://host origin only — never full URL paths (ТЗ §14).
+/// Destination details in native logs are used locally for deduplication.
 class DiagUploader {
   DiagUploader({required this.api, this.interval = const Duration(seconds: 20)});
 
@@ -28,6 +27,7 @@ class DiagUploader {
   final LinkedHashSet<String> _uploaded = LinkedHashSet<String>();
   bool _inFlight = false;
   bool _stopped = true;
+  bool _baselineReady = false;
 
   void start() {
     _stopped = false;
@@ -53,29 +53,35 @@ class DiagUploader {
     _inFlight = true;
     try {
       await NativeConnectLog.pullFromNative();
+      if (_stopped) return;
       final events = <DiagEvent>[];
+      final keys = <String>[];
+      final queued = <String>{};
       for (final entry in _log.entries) {
         final parsed = parseLine(entry.message);
         if (parsed == null) continue;
         final key = _fingerprint(parsed);
-        if (_uploaded.contains(key)) continue;
-        events.add(parsed.copyWith(
-          clientVersion: BuildInfo.label,
-          recordedAt: entry.at.toUtc(),
-        ));
-        _uploaded.add(key);
+        if (!_baselineReady) {
+          _uploaded.add(key);
+        } else if (!_uploaded.contains(key) && queued.add(key)) {
+          keys.add(key);
+          events.add(parsed);
+        }
       }
+      _baselineReady = true;
       if (events.isEmpty) return;
       for (var i = 0; i < events.length; i += 100) {
+        if (_stopped) return;
         final end = (i + 100 > events.length) ? events.length : i + 100;
         await api.uploadDiag(events.sublist(i, end));
+        _uploaded.addAll(keys.sublist(i, end));
       }
       _log.info('diag', 'uploaded ${events.length} routing events');
       while (_uploaded.length > 2000) {
         _uploaded.remove(_uploaded.first);
       }
-    } catch (e) {
-      _log.warn('diag', 'upload failed', {'error': e.toString()});
+    } catch (_) {
+      _log.warn('diag', 'upload failed');
     } finally {
       _inFlight = false;
     }

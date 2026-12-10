@@ -58,10 +58,11 @@ class StreamPassApi {
     await _post('/telemetry', payload.toJson());
   }
 
-  /// Operator routing diagnostics (hostname/IP/mode/latency — no full URLs).
+  /// Technical routing samples sent only after the user opts in.
   Future<void> uploadDiag(List<DiagEvent> events) async {
     if (events.isEmpty) return;
     await _post('/diag', {
+      'consent': true,
       'events': events.map((e) => e.toJson()).toList(),
     });
   }
@@ -507,8 +508,6 @@ class DiagEvent {
   final String decisionReason;
   final String errorCode;
   final String relayId;
-  final String clientVersion;
-  final DateTime? recordedAt;
 
   const DiagEvent({
     required this.proto,
@@ -526,52 +525,14 @@ class DiagEvent {
     this.decisionReason = '',
     this.errorCode = '',
     this.relayId = '',
-    this.clientVersion = '',
-    this.recordedAt,
   });
-
-  DiagEvent copyWith({
-    String? clientVersion,
-    DateTime? recordedAt,
-    String? relayId,
-  }) =>
-      DiagEvent(
-        proto: proto,
-        site: site,
-        host: host,
-        destIp: destIp,
-        destPort: destPort,
-        mode: mode,
-        result: result,
-        latencyMs: latencyMs,
-        slow: slow,
-        speedKbps: speedKbps,
-        reason: reason,
-        rule: rule,
-        decisionReason: decisionReason,
-        errorCode: errorCode,
-        relayId: relayId ?? this.relayId,
-        clientVersion: clientVersion ?? this.clientVersion,
-        recordedAt: recordedAt ?? this.recordedAt,
-      );
 
   Map<String, dynamic> toJson() => {
         'proto': proto,
-        'site': site,
-        'host': host,
-        'dest_ip': destIp,
-        'dest_port': destPort,
         'mode': mode,
         'result': result,
         'latency_ms': latencyMs,
-        'slow': slow,
         'speed_kbps': speedKbps,
-        'reason': reason,
-        'rule': rule,
-        'decision_reason': decisionReason,
-        'error_code': errorCode,
         'relay_id': relayId,
-        'client_version': clientVersion,
-        if (recordedAt != null) 'recorded_at': recordedAt!.toUtc().toIso8601String(),
       };
 }

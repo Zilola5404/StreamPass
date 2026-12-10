@@ -1,8 +1,22 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:streampass/services/diag_uploader.dart';
+import 'package:streampass/services/settings_service.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('legacy setting does not grant consent for diagnostic uploads', () async {
+    SharedPreferences.setMockInitialValues({'sp_diagnostics_enabled': true});
+    final service = SettingsService();
+    expect((await service.load()).diagnosticsEnabled, isFalse);
+    await service.setDiagnosticsEnabled(true);
+    expect((await service.load()).diagnosticsEnabled, isTrue);
+    await service.setDiagnosticsEnabled(false);
+    expect((await service.load()).diagnosticsEnabled, isFalse);
+  });
+
   test('parseLine extracts site/via/reason from enriched [diag]', () {
     const line =
         '[diag] proto=tcp site=https://ya.ru host=ya.ru dest_ip=77.88.8.8 dest_port=443 mode=DIRECT via=DIRECT result=ok latency_ms=42 slow=0 reason=ok_direct error=';
@@ -17,6 +31,14 @@ void main() {
     expect(e.latencyMs, 42);
     expect(e.slow, isFalse);
     expect(e.reason, 'ok_direct');
+    expect(e.toJson(), {
+      'proto': 'tcp',
+      'mode': 'DIRECT',
+      'result': 'ok',
+      'latency_ms': 42,
+      'speed_kbps': 0,
+      'relay_id': '',
+    });
   });
 
   test('parseLine marks slow dials', () {

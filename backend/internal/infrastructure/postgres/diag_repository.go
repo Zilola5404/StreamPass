@@ -3,104 +3,76 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"time"
 
 	"streampass/backend/internal/domain/diag"
 	apperrors "streampass/shared/errors"
 )
 
-// DiagRepository implements diag.Repository.
 type DiagRepository struct {
 	db *sql.DB
 }
 
-// NewDiagRepository builds a Postgres-backed diag.Repository.
 func NewDiagRepository(db *sql.DB) *DiagRepository {
 	return &DiagRepository{db: db}
 }
 
-// RecordBatch inserts many diagnostic events in one transaction.
-func (r *DiagRepository) RecordBatch(ctx context.Context, events []diag.Event) error {
-	if len(events) == 0 {
-		return nil
-	}
-	tx, err := r.db.BeginTx(ctx, nil)
+func (r *DiagRepository) RecordBatch(ctx context.Context, hour time.Time, samples []diag.Sample) error {
+	payload, err := json.Marshal(samples)
 	if err != nil {
-		return apperrors.Wrap(apperrors.CodeInternal, "failed to begin diag tx", err)
+		return err
 	}
-	defer func() { _ = tx.Rollback() }()
-
+	// Resolve only configured relay IDs/hosts. Arbitrary client labels are never stored.
 	const q = `
-		INSERT INTO diag_events
-			(user_id, proto, site, host, dest_ip, dest_port, mode, result, latency_ms, slow, speed_kbps, reason, rule, decision_reason, error_code, relay_id, client_version, recorded_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`
-
-	for _, e := range events {
-		if _, err := tx.ExecContext(ctx, q,
-			e.UserID, e.Proto, e.Site, e.Host, e.DestIP, e.DestPort, e.Mode, e.Result,
-			e.LatencyMS, e.Slow, e.SpeedKbps, e.Reason, e.Rule, e.DecisionReason,
-			e.ErrorCode, e.RelayID, e.ClientVersion, e.RecordedAt,
-		); err != nil {
-			return apperrors.Wrap(apperrors.CodeInternal, "failed to insert diag event", err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return apperrors.Wrap(apperrors.CodeInternal, "failed to commit diag tx", err)
+  INSERT INTO diag_hourly (bucket, region, proto, mode, result, samples, latency_sum, speed_sum)
+  SELECT $1, COALESCE(relay.region, ''), s.proto, s.mode, s.result,
+         COUNT(*), SUM(s.latency_ms), SUM(s.speed_kbps)
+  FROM jsonb_to_recordset($2::jsonb) AS s(relay_id text, proto text, mode text, result text, latency_ms int, speed_kbps int)
+  LEFT JOIN LATERAL (
+    SELECT region FROM relay_servers
+    WHERE s.relay_id <> '' AND (id = s.relay_id OR host = s.relay_id)
+    ORDER BY (id = s.relay_id) DESC, id LIMIT 1
+  ) AS relay ON true
+  GROUP BY 2, 3, 4, 5
+  ORDER BY 2, 3, 4, 5
+  ON CONFLICT (bucket, region, proto, mode, result) DO UPDATE SET
+    samples = diag_hourly.samples + EXCLUDED.samples,
+    latency_sum = diag_hourly.latency_sum + EXCLUDED.latency_sum,
+    speed_sum = diag_hourly.speed_sum + EXCLUDED.speed_sum`
+	if _, err := r.db.ExecContext(ctx, q, hour, string(payload)); err != nil {
+		return apperrors.Wrap(apperrors.CodeInternal, "failed to aggregate diagnostics", err)
 	}
 	return nil
 }
 
-// List returns newest diagnostic events, optionally filtered by user.
-func (r *DiagRepository) List(ctx context.Context, userID string, limit int) ([]diag.Event, error) {
+func (r *DiagRepository) List(ctx context.Context, since time.Time, limit int) ([]diag.Bucket, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	var (
-		rows *sql.Rows
-		err  error
-	)
-	const cols = `user_id, proto, site, host, dest_ip, dest_port, mode, result, latency_ms, slow, speed_kbps, reason, rule, decision_reason, error_code, relay_id, client_version, recorded_at`
-	if userID != "" {
-		rows, err = r.db.QueryContext(ctx,
-			`SELECT `+cols+` FROM diag_events WHERE user_id = $1 ORDER BY recorded_at DESC LIMIT $2`,
-			userID, limit)
-	} else {
-		rows, err = r.db.QueryContext(ctx,
-			`SELECT `+cols+` FROM diag_events ORDER BY recorded_at DESC LIMIT $1`,
-			limit)
-	}
+	rows, err := r.db.QueryContext(ctx, `
+  SELECT bucket, region, proto, mode, result, samples, latency_sum / samples, speed_sum / samples
+  FROM diag_hourly WHERE bucket >= $1
+  ORDER BY bucket DESC, samples DESC, region, proto, mode, result LIMIT $2`, since, limit)
 	if err != nil {
-		return nil, apperrors.Wrap(apperrors.CodeInternal, "failed to list diag events", err)
+		return nil, apperrors.Wrap(apperrors.CodeInternal, "failed to list diagnostics", err)
 	}
 	defer rows.Close()
-
-	var out []diag.Event
+	out := []diag.Bucket{}
 	for rows.Next() {
-		var e diag.Event
-		if err := rows.Scan(
-			&e.UserID, &e.Proto, &e.Site, &e.Host, &e.DestIP, &e.DestPort, &e.Mode, &e.Result,
-			&e.LatencyMS, &e.Slow, &e.SpeedKbps, &e.Reason, &e.Rule, &e.DecisionReason,
-			&e.ErrorCode, &e.RelayID, &e.ClientVersion, &e.RecordedAt,
-		); err != nil {
-			return nil, apperrors.Wrap(apperrors.CodeInternal, "failed to scan diag event", err)
+		var b diag.Bucket
+		if err := rows.Scan(&b.RecordedAt, &b.Region, &b.Proto, &b.Mode, &b.Result, &b.Count, &b.LatencyMS, &b.SpeedKbps); err != nil {
+			return nil, apperrors.Wrap(apperrors.CodeInternal, "failed to scan diagnostics", err)
 		}
-		out = append(out, e)
+		out = append(out, b)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, apperrors.Wrap(apperrors.CodeInternal, "failed while iterating diag events", err)
-	}
-	if out == nil {
-		out = []diag.Event{}
+		return nil, apperrors.Wrap(apperrors.CodeInternal, "failed to iterate diagnostics", err)
 	}
 	return out, nil
 }
 
-// PurgeOlderThan deletes events older than before.
-func (r *DiagRepository) PurgeOlderThan(ctx context.Context, before time.Time) (int64, error) {
-	res, err := r.db.ExecContext(ctx, `DELETE FROM diag_events WHERE recorded_at < $1`, before)
-	if err != nil {
-		return 0, apperrors.Wrap(apperrors.CodeInternal, "failed to purge diag events", err)
-	}
-	n, _ := res.RowsAffected()
-	return n, nil
+func (r *DiagRepository) PurgeOlderThan(ctx context.Context, before time.Time) error {
+	_, err := r.db.ExecContext(ctx, "DELETE FROM diag_hourly WHERE bucket < $1", before)
+	return err
 }

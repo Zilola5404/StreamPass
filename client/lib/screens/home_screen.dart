@@ -88,6 +88,7 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
     super.initState();
     _sub = VpnChannel.statusStream.listen(_onStatus);
     ConnectionController.instance.addListener(_onGlobalConnection);
+    SettingsService.diagnosticsChanged.addListener(_onDiagnosticsChanged);
     _bootstrapDiagUploader();
     _bootstrap();
   }
@@ -95,8 +96,20 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
   Future<void> _bootstrapDiagUploader() async {
     final settings = await SettingsService().load();
     if (!mounted) return;
-    if (settings.diagnosticsEnabled) {
-      _diagUploader = DiagUploader(api: widget.api)..start();
+    _setDiagnosticsEnabled(
+      SettingsService.diagnosticsChanged.value ?? settings.diagnosticsEnabled,
+    );
+  }
+
+  void _onDiagnosticsChanged() =>
+      _setDiagnosticsEnabled(SettingsService.diagnosticsChanged.value == true);
+
+  void _setDiagnosticsEnabled(bool enabled) {
+    if (enabled) {
+      _diagUploader ??= DiagUploader(api: widget.api)..start();
+    } else {
+      _diagUploader?.stop();
+      _diagUploader = null;
     }
   }
 
@@ -468,6 +481,7 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
 
   @override
   void dispose() {
+    SettingsService.diagnosticsChanged.removeListener(_onDiagnosticsChanged);
     _diagUploader?.stop();
     _durationTimer?.cancel();
     _statsFlushTimer?.cancel();
