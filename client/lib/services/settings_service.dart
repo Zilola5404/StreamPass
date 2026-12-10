@@ -19,6 +19,7 @@ class AppSettings {
   final List<String> bypassPackages;
   /// Upload routing diagnostics to backend (TASK-01).
   final bool diagnosticsEnabled;
+  final bool developerMode;
   /// split | full_relay | direct_test | tcp_only
   final String networkMode;
   /// TUN/Hysteria MTU: 1280 | 1350 | 1400
@@ -41,6 +42,7 @@ class AppSettings {
     this.preferredServerId = '',
     this.bypassPackages = const [],
     this.diagnosticsEnabled = false,
+    this.developerMode = false,
     this.networkMode = 'split',
     this.mtu = 1400,
     this.blockUdp443 = false,
@@ -58,6 +60,7 @@ class AppSettings {
     String? preferredServerId,
     List<String>? bypassPackages,
     bool? diagnosticsEnabled,
+    bool? developerMode,
     String? networkMode,
     int? mtu,
     bool? blockUdp443,
@@ -74,6 +77,7 @@ class AppSettings {
       preferredServerId: preferredServerId ?? this.preferredServerId,
       bypassPackages: bypassPackages ?? this.bypassPackages,
       diagnosticsEnabled: diagnosticsEnabled ?? this.diagnosticsEnabled,
+      developerMode: developerMode ?? this.developerMode,
       networkMode: networkMode ?? this.networkMode,
       mtu: mtu ?? this.mtu,
       blockUdp443: blockUdp443 ?? this.blockUdp443,
@@ -99,6 +103,7 @@ class SettingsService {
   static const _kPreferredServer = 'sp_preferred_server';
   static const _kBypassPackages = 'sp_bypass_packages';
   static const _kDiagnostics = 'sp_diagnostics_consent_v2';
+  static const _kDeveloperMode = 'sp_developer_mode';
   static final diagnosticsChanged = ValueNotifier<bool?>(null);
   static const _kNetworkMode = 'sp_network_mode';
   static const _kMtu = 'sp_mtu';
@@ -122,8 +127,13 @@ class SettingsService {
     final bypassPackages = bypassRaw != null
         ? List<String>.from(jsonDecode(bypassRaw) as List)
         : <String>[];
-    final mode = prefs.getString(_kNetworkMode) ?? 'split';
-    final mtu = prefs.getInt(_kMtu) ?? 1400;
+    final developerMode = prefs.getBool(_kDeveloperMode) ?? false;
+    final savedMode = prefs.getString(_kNetworkMode) ?? 'split';
+    final mode = developerMode || savedMode == 'full_relay' ? savedMode : 'split';
+    final savedMtu = prefs.getInt(_kMtu);
+    final mtu = developerMode && (savedMtu == 1280 || savedMtu == 1350)
+        ? savedMtu!
+        : 1400;
     final failureNotifications = prefs.getBool(_kFailureNotifications) ?? true;
 
     // Keep native prefs in sync for VPN-service reads (BL-051).
@@ -139,9 +149,10 @@ class SettingsService {
       preferredServerId: prefs.getString(_kPreferredServer) ?? '',
       bypassPackages: bypassPackages,
       diagnosticsEnabled: prefs.getBool(_kDiagnostics) ?? false,
+      developerMode: developerMode,
       networkMode: mode,
       mtu: mtu,
-      blockUdp443: prefs.getBool(_kBlockUdp443) ?? false,
+      blockUdp443: developerMode && prefs.getBool(_kBlockUdp443) == true,
       failureNotifications: failureNotifications,
       themeMode: prefs.getString(_kThemeMode) ?? 'dark',
       languageCode: prefs.getString(_kLanguageCode) ?? 'ru',
@@ -192,6 +203,18 @@ class SettingsService {
   Future<void> setDiagnosticsEnabled(bool value) async {
     await (await SharedPreferences.getInstance()).setBool(_kDiagnostics, value);
     diagnosticsChanged.value = value;
+  }
+
+  Future<void> setDeveloperMode(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kDeveloperMode, value);
+    if (!value) {
+      await prefs.remove(_kMtu);
+      await prefs.remove(_kBlockUdp443);
+      if (prefs.getString(_kNetworkMode) != 'full_relay') {
+        await prefs.remove(_kNetworkMode);
+      }
+    }
   }
 
   Future<void> setNetworkMode(String mode) async =>

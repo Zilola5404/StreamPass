@@ -893,9 +893,9 @@ class HomeScreenState extends State<HomeScreen> with AutomaticKeepAliveClientMix
           'mtu': mtu,
           'blockUdp443': blockUdp443,
         });
-        if (networkMode != 'split') {
+        if (networkMode == 'direct_test' || networkMode == 'tcp_only') {
           _connectLog.warn('vpn',
-              'diagnostic networkMode=$networkMode (not product split)');
+              'diagnostic networkMode=$networkMode');
         }
         final ruleSet = await widget.api.fetchRules().timeout(ApiTimeouts.http);
         rulesJson = jsonEncode(ruleSet.toJson());

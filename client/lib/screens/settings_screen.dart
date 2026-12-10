@@ -2,6 +2,10 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../build_info.dart';
+import '../legal/legal_docs.dart';
 import '../theme/app_theme.dart';
 import '../services/auth_service.dart';
 import '../services/settings_service.dart';
@@ -67,6 +71,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (!mounted) return;
       setState(() => _syncHint = 'Локальный список (синхронизация недоступна)');
     }
+  }
+
+  Future<void> _openAbout() async {
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => const AboutScreen(),
+    ));
+    final local = await _service.load();
+    if (mounted) setState(() => _settings = local);
+  }
+
+  Future<void> _sendSupportReport() async {
+    final state = VpnChannel.lastStatus?.event.name ?? 'unknown';
+    final body = 'Версия StreamPass: ${BuildInfo.label}\n'
+        'Платформа: ${defaultTargetPlatform.name}\n'
+        'Статус соединения: $state\n\n'
+        'Опишите, что произошло:\n';
+    final address = Uri(
+      scheme: 'mailto',
+      path: LegalDocs.supportEmail,
+      query: 'subject=${Uri.encodeComponent('Отчёт StreamPass')}&body=${Uri.encodeComponent(body)}',
+    );
+    try {
+      if (await launchUrl(address)) return;
+    } on PlatformException {
+      // No mail app is registered for mailto on this device.
+    }
+    await Clipboard.setData(ClipboardData(text: body));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Отчёт скопирован. Отправьте его на ${LegalDocs.supportEmail}.')),
+    );
   }
 
   Future<void> _saveExclusions(List<String> updated) async {
@@ -209,6 +244,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _SettingsGroup(
             title: 'Маршрутизация',
             children: [
+              SwitchListTile(
+                title: const Text('Весь трафик через сервер'),
+                subtitle: const Text('Для приложений, которые используют StreamPass. Переподключитесь после изменения.'),
+                value: _settings.networkMode == 'full_relay',
+                onChanged: (enabled) async {
+                  final mode = enabled ? 'full_relay' : 'split';
+                  await _service.setNetworkMode(mode);
+                  if (mounted) setState(() => _settings = _settings.copyWith(networkMode: mode));
+                },
+              ),
               ListTile(
                 title: const Text('Исключения'),
                 subtitle: Text(
@@ -296,11 +341,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               ListTile(
                 title: const Text('О приложении'),
-                subtitle: const Text('Версия, сборка, канал обновлений'),
+                subtitle: const Text('Версия и номер сборки'),
                 trailing: const Icon(Icons.chevron_right, color: AppColors.textSecondary),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const AboutScreen()),
-                ),
+                onTap: _openAbout,
               ),
             ],
           ),
@@ -308,13 +351,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
             title: 'Поддержка',
             children: [
               ListTile(
-                title: const Text('Диагностика'),
-                subtitle: const Text('RTT, потери пакетов, статус relay, версия клиента'),
+                title: const Text('Отправить отчёт в поддержку'),
+                subtitle: const Text('Версия, платформа и состояние подключения'),
                 trailing: const Icon(Icons.chevron_right, color: AppColors.textSecondary),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const DiagnosticsScreen()),
-                ),
+                onTap: _sendSupportReport,
               ),
+              if (_settings.developerMode)
+                ListTile(
+                  title: const Text('Диагностика разработчика'),
+                  trailing: const Icon(Icons.chevron_right, color: AppColors.textSecondary),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const DiagnosticsScreen()),
+                  ),
+                ),
             ],
           ),
           if (widget.authService != null && widget.api != null)
