@@ -72,6 +72,15 @@ class StreamPassApi {
     return SubscriptionInfo.fromJson(body as Map<String, dynamic>);
   }
 
+  Future<({bool available, bool enabled})> fetchSubscriptionReminders() async {
+    final body = await _get('/subscription/reminders') as Map<String, dynamic>;
+    return (available: body['available'] == true, enabled: body['enabled'] == true);
+  }
+
+  Future<void> setSubscriptionReminders(bool enabled) async {
+    await _put('/subscription/reminders', {'enabled': enabled});
+  }
+
   Future<String> rotateReferralCode() async {
     final body = await _post('/subscription/referral/rotate', <String, dynamic>{});
     return (body as Map<String, dynamic>)['referral_code'] as String;

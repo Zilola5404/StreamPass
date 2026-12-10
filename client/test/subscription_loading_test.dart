@@ -26,6 +26,10 @@ class _DelayedBillingApi extends StreamPassApi {
 
   @override
   Future<List<PlanInfo>> fetchPlans() => plans.future;
+
+  @override
+  Future<({bool available, bool enabled})> fetchSubscriptionReminders() async =>
+      (available: false, enabled: false);
 }
 
 class _CheckoutBillingApi extends _DelayedBillingApi {
@@ -41,6 +45,19 @@ class _CheckoutBillingApi extends _DelayedBillingApi {
 
   @override
   Future<List<PaymentRecord>> fetchPayments() async => receipts;
+}
+
+class _ReminderBillingApi extends _DelayedBillingApi {
+  bool enabled = false;
+
+  @override
+  Future<({bool available, bool enabled})> fetchSubscriptionReminders() async =>
+      (available: true, enabled: enabled);
+
+  @override
+  Future<void> setSubscriptionReminders(bool enabled) async {
+    this.enabled = enabled;
+  }
 }
 
 void main() {
@@ -114,5 +131,27 @@ void main() {
     await tester.tap(refresh);
     await tester.pump();
     expect(find.text('Оплата подтверждена'), findsOneWidget);
+  });
+
+  testWidgets('Expiry reminder is visible and email is opt-in', (tester) async {
+    final api = _ReminderBillingApi();
+    api.status.complete(SubscriptionInfo(
+      isActive: true,
+      status: 'TRIAL',
+      activeUntil: DateTime.now().add(const Duration(hours: 5)),
+    ));
+    api.plans.complete(const []);
+    api.payments.complete(const []);
+    await tester.pumpWidget(MaterialApp(home: SubscriptionScreen(api: api)));
+    await tester.pump();
+    final toggle = find.widgetWithText(SwitchListTile, 'Напоминать по email');
+    await tester.scrollUntilVisible(toggle, 120);
+    expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+    expect(find.text('Пробный доступ закончится в течение суток.'),
+        findsOneWidget);
+    await tester.tap(toggle);
+    await tester.pump();
+    expect(api.enabled, isTrue);
+    expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
   });
 }

@@ -17,6 +17,7 @@ import (
 // POST /payments/webhook, GET /subscription, POST /subscription/cancel.
 type BillingHandler struct {
 	svc           *billingsvc.Service
+	reminders     *billingsvc.Reminders
 	webhookSecret string
 	// plategaAuth verifies X-MerchantId / X-Secret on Platega callbacks (optional).
 	plategaAuth func(merchantID, secret string) bool
@@ -32,6 +33,48 @@ func NewBillingHandler(svc *billingsvc.Service, webhookSecret string) *BillingHa
 // SetPlategaAuth enables Platega callback header verification.
 func (h *BillingHandler) SetPlategaAuth(fn func(merchantID, secret string) bool) {
 	h.plategaAuth = fn
+}
+
+func (h *BillingHandler) SetReminders(reminders *billingsvc.Reminders) {
+	h.reminders = reminders
+}
+
+func (h *BillingHandler) GetReminders(w http.ResponseWriter, r *http.Request) {
+	id, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		httpx.WriteError(w, httpx.ErrUnauthenticated())
+		return
+	}
+	enabled, err := h.reminders.Enabled(r.Context(), id)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"available": h.reminders.Available(), "enabled": enabled})
+}
+
+func (h *BillingHandler) UpdateReminders(w http.ResponseWriter, r *http.Request) {
+	id, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		httpx.WriteError(w, httpx.ErrUnauthenticated())
+		return
+	}
+	var req struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := httpx.DecodeJSON(r, &req); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	if req.Enabled == nil {
+		httpx.WriteError(w, apperrors.New(apperrors.CodeInvalidInput, "enabled is required"))
+		return
+	}
+	if err := h.reminders.SetEnabled(r.Context(), id, *req.Enabled); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusNoContent, nil)
 }
 
 type createPaymentRequest struct {

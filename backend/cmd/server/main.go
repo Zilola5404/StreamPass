@@ -90,6 +90,7 @@ func run() error {
 	})
 
 	var resetMailer authsvc.ResetMailer
+	var reminderSender billingsvc.ReminderSender
 	if host := cfg.StringOr("smtp.host", ""); host != "" {
 		sender, err := mail.NewResetSender(host, cfg.IntOr("smtp.port", 587),
 			cfg.StringOr("smtp.from", ""), cfg.StringOr("smtp.username", ""), cfg.StringOr("smtp.password", ""))
@@ -97,6 +98,9 @@ func run() error {
 			return err
 		}
 		resetMailer = sender
+		if cfg.BoolOr("billing.email_reminders_enabled", false) {
+			reminderSender = sender
+		}
 	}
 	var access *relaysvc.Access
 	var relaySessions *hysteria.Sessions
@@ -111,7 +115,7 @@ func run() error {
 			return err
 		}
 	}
-	deps, err := buildDeps(ctx, cfg, db, redis, log, resetMailer, access)
+	deps, err := buildDeps(ctx, cfg, db, redis, log, resetMailer, reminderSender, access)
 	if err != nil {
 		return err
 	}
@@ -196,7 +200,7 @@ func validateCredentials(jwt, adminKey, operatorKeys string) ([]middleware.Admin
 // service and returns the router.Deps struct main() hands to router.New.
 // Kept as one function (rather than spread across main) so the full
 // dependency graph is visible in one place.
-func buildDeps(ctx context.Context, cfg *config.Config, db *sql.DB, redis *redisclient.Client, log *logger.Logger, resetMailer authsvc.ResetMailer, access *relaysvc.Access) (router.Deps, error) {
+func buildDeps(ctx context.Context, cfg *config.Config, db *sql.DB, redis *redisclient.Client, log *logger.Logger, resetMailer authsvc.ResetMailer, reminderSender billingsvc.ReminderSender, access *relaysvc.Access) (router.Deps, error) {
 	// --- Infrastructure adapters ---
 	userRepo := postgres.NewUserRepository(db)
 	deviceRepo := postgres.NewDeviceRepository(db)
@@ -302,6 +306,9 @@ func buildDeps(ctx context.Context, cfg *config.Config, db *sql.DB, redis *redis
 	diagService := diagsvc.NewService(diagRepo, diagsvc.SystemClock{}, log)
 
 	billingHandler := handler.NewBillingHandler(billingService, cfg.StringOr("billing.webhook_secret", ""))
+	reminders := billingsvc.NewReminders(userRepo, reminderSender, log)
+	billingHandler.SetReminders(reminders)
+	go reminders.Run(ctx)
 	billingService.SetCardCheckoutEnabled(false)
 	if plategaProv != nil {
 		billingHandler.SetPlategaAuth(plategaProv.VerifyCallbackHeaders)
@@ -324,6 +331,7 @@ func buildDeps(ctx context.Context, cfg *config.Config, db *sql.DB, redis *redis
 		TokenVerifier:   tokens,
 		AdminKey:        cfg.StringOr("admin.api_key", ""),
 		Log:             log,
+		PurchaseFunnel:  paymentRepo.PurchaseFunnel,
 		PublicRateLimit: cfg.IntOr("rate_limit.public_requests_per_window", 20),
 		PublicWindow:    cfg.DurationOr("rate_limit.public_window", time.Minute),
 	}, nil

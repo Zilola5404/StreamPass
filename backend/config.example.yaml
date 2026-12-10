@@ -52,6 +52,7 @@ rate_limit:
 billing:
   # SSOT trial length (hours). Wired to register via billing.trial_hours → DefaultTrialHours=72.
   trial_hours: 72
+  email_reminders_enabled: ${SUBSCRIPTION_EMAIL_REMINDERS_ENABLED}
   plan_period_days: 30
   # Optional card/SBP offers. Set approved RUB prices to enable.
   plan_day_rub: 0

@@ -294,13 +294,15 @@ func newTestHandler(t *testing.T, db *sql.DB, access *relaysvc.Access) (http.Han
 
 	adminUserService := adminsvc.NewUserService(userRepo, sessions, auditRepo, adminsvc.SystemClock{}, log)
 
+	billingHandler := handler.NewBillingHandler(billingService, "")
+	billingHandler.SetReminders(billingsvc.NewReminders(userRepo, nil, log))
 	h := router.New(router.Deps{
 		Auth:            handler.NewAuthHandler(authService),
 		Rule:            handler.NewRuleHandler(rulesvc.NewService(ruleRepo, rulesvc.SystemClock{}, log)),
 		Relay:           handler.NewRelayHandler(relaysvc.NewService(relayRepo, log), billingService, access),
 		Telemetry:       handler.NewTelemetryHandler(telemetrysvc.NewService(telemetryRepo, telemetrysvc.SystemClock{}, log)),
 		Config:          handler.NewConfigHandler(configsvcpkg.NewService(appConfigRepo, configsvcpkg.SystemClock{}, log)),
-		Billing:         handler.NewBillingHandler(billingService, ""),
+		Billing:         billingHandler,
 		Exclusion:       handler.NewExclusionHandler(exclusionsvc.NewService(exclusionRepo, log)),
 		Health:          handler.NewHealthHandler(db.PingContext, func(context.Context) error { return nil }),
 		Admin:           handler.NewAdminHandler(adminUserService),
@@ -308,6 +310,7 @@ func newTestHandler(t *testing.T, db *sql.DB, access *relaysvc.Access) (http.Han
 		TokenVerifier:   tokens,
 		AdminKey:        testAdminKey,
 		Log:             log,
+		PurchaseFunnel:  paymentRepo.PurchaseFunnel,
 		PublicRateLimit: 1000,
 		PublicWindow:    time.Minute,
 	})

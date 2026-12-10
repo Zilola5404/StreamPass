@@ -422,3 +422,13 @@ func (r *PaymentRepository) ListByUserID(ctx context.Context, userID string) ([]
 	}
 	return out, nil
 }
+
+// PurchaseFunnel counts recent registrations, checkout starters and payers once per account.
+func (r *PaymentRepository) PurchaseFunnel(ctx context.Context) ([3]int64, error) {
+	var counts [3]int64
+	err := r.db.QueryRowContext(ctx, `SELECT count(*),
+		count(*) FILTER (WHERE EXISTS (SELECT 1 FROM orders WHERE user_id = users.id)),
+		count(*) FILTER (WHERE EXISTS (SELECT 1 FROM payments WHERE user_id = users.id AND paid_at IS NOT NULL))
+		FROM users WHERE created_at >= now() - interval '30 days'`).Scan(&counts[0], &counts[1], &counts[2])
+	return counts, err
+}

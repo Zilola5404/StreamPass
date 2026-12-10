@@ -92,6 +92,14 @@ func Handler(w http.ResponseWriter, r *http.Request) {
 	Default.WritePrometheus(w)
 }
 
+func WritePurchaseFunnel(w http.ResponseWriter, counts [3]int64) {
+	_, _ = fmt.Fprint(w, "# HELP streampass_purchase_funnel_accounts Active accounts registered in the past 30 days by purchase stage.\n"+
+		"# TYPE streampass_purchase_funnel_accounts gauge\n")
+	for i, stage := range [...]string{"registered", "checkout_started", "paid"} {
+		_, _ = fmt.Fprintf(w, "streampass_purchase_funnel_accounts{stage=%q} %d\n", stage, counts[i])
+	}
+}
+
 func (c *Collector) WritePrometheus(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	var b strings.Builder

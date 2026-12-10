@@ -30,6 +30,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
   int _loadGeneration = 0;
   bool _payLoading = false;
   String? _checkoutOrderId;
+  bool _remindersAvailable = false;
+  bool _remindersEnabled = false;
+  bool _savingReminders = false;
   String? _error;
 
   @override
@@ -89,6 +92,16 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
         () => _paymentsFailed = true,
         () => _loadingPayments = false,
       ),
+      _loadSection(
+        generation,
+        widget.api.fetchSubscriptionReminders,
+        (preferences) {
+          _remindersAvailable = preferences.available;
+          _remindersEnabled = preferences.enabled;
+        },
+        () {},
+        () {},
+      ),
     ]);
   }
 
@@ -111,6 +124,21 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
       update();
       onComplete();
     });
+  }
+
+  Future<void> _setReminders(bool enabled) async {
+    setState(() => _savingReminders = true);
+    try {
+      await widget.api.setSubscriptionReminders(enabled);
+      if (mounted) setState(() => _remindersEnabled = enabled);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Не удалось изменить настройку напоминаний'),
+      ));
+    } finally {
+      if (mounted) setState(() => _savingReminders = false);
+    }
   }
 
   Future<void> _pay() async {
@@ -549,6 +577,14 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
                 const Text('Загружаем статус подписки…')
               else if (_info != null)
                 _StatusCard(info: _info),
+              if (_remindersAvailable || _remindersEnabled)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Напоминать по email'),
+                  subtitle: const Text('Письмо за сутки до окончания доступа'),
+                  value: _remindersEnabled,
+                  onChanged: _savingReminders ? null : _setReminders,
+                ),
               const SizedBox(height: 24),
               Text('История платежей',
                   style: Theme.of(context).textTheme.titleMedium),
@@ -863,6 +899,11 @@ class _StatusCard extends StatelessWidget {
     final active = info?.isActive ?? false;
     final until = info?.activeUntil;
     final status = (info?.status ?? '').toUpperCase();
+    final timeLeft = until?.difference(DateTime.now());
+    final expiringSoon = active &&
+        timeLeft != null &&
+        !timeLeft.isNegative &&
+        timeLeft <= const Duration(days: 1);
 
     String title;
     if (status == 'TRIAL') {
@@ -898,6 +939,15 @@ class _StatusCard extends StatelessWidget {
             const SizedBox(height: 10),
             Text(
               'Действует до ${_formatDate(until)}',
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+          ],
+          if (expiringSoon) ...[
+            const SizedBox(height: 8),
+            Text(
+              status == 'TRIAL'
+                  ? 'Пробный доступ закончится в течение суток.'
+                  : 'Подписка закончится в течение суток.',
               style: Theme.of(context).textTheme.bodyMedium,
             ),
           ],

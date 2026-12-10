@@ -9,6 +9,7 @@ import (
 	stdmail "net/mail"
 	"net/smtp"
 	"strconv"
+	"time"
 )
 
 type ResetSender struct {
@@ -24,46 +25,59 @@ func NewResetSender(host string, port int, from, username, password string) (*Re
 }
 
 func (s *ResetSender) SendResetCode(ctx context.Context, email, code string) error {
+	return s.send(ctx, email, "StreamPass password reset", "Код восстановления StreamPass:\r\n\r\n"+code+
+		"\r\n\r\nКод действует один час. Если вы не запрашивали сброс, проигнорируйте письмо.\r\n")
+}
+
+func (s *ResetSender) SendSubscriptionReminder(ctx context.Context, email string, expiry time.Time, trial bool) error {
+	kind := "Подписка"
+	if trial {
+		kind = "Пробный доступ"
+	}
+	return s.send(ctx, email, "StreamPass access reminder", fmt.Sprintf("%s StreamPass завершится %s UTC.\r\n\r\n"+
+		"Проверьте срок и доступные тарифы на экране «Подписка». Там же можно отключить эти напоминания.\r\n",
+		kind, expiry.UTC().Format("02.01.2006 15:04")))
+}
+
+func (s *ResetSender) send(ctx context.Context, email, subject, body string) error {
 	to, err := stdmail.ParseAddress(email)
 	if err != nil || to.Address != email {
-		return errors.New("invalid password recovery recipient")
+		return errors.New("invalid SMTP recipient")
 	}
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", s.addr)
 	if err != nil {
-		return errors.New("password recovery SMTP connection failed")
+		return errors.New("SMTP connection failed")
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
 	client, err := smtp.NewClient(conn, s.host)
 	if err != nil {
-		return errors.New("password recovery SMTP greeting failed")
+		return errors.New("SMTP greeting failed")
 	}
 	defer client.Close()
 	if err := client.StartTLS(&tls.Config{ServerName: s.host, MinVersion: tls.VersionTLS12}); err != nil {
-		return errors.New("password recovery SMTP TLS failed")
+		return errors.New("SMTP TLS failed")
 	}
 	if err := client.Auth(smtp.PlainAuth("", s.username, s.password, s.host)); err != nil {
-		return errors.New("password recovery SMTP authentication failed")
+		return errors.New("SMTP authentication failed")
 	}
 	if err := client.Mail(s.from); err != nil {
-		return errors.New("password recovery SMTP sender rejected")
+		return errors.New("SMTP sender rejected")
 	}
 	if err := client.Rcpt(email); err != nil {
-		return errors.New("password recovery SMTP recipient rejected")
+		return errors.New("SMTP recipient rejected")
 	}
 	data, err := client.Data()
 	if err != nil {
-		return errors.New("password recovery SMTP message rejected")
+		return errors.New("SMTP message rejected")
 	}
-	if _, err := fmt.Fprintf(data, "From: %s\r\nTo: %s\r\nSubject: StreamPass password reset\r\n"+
-		"MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"+
-		"Код восстановления StreamPass:\r\n\r\n%s\r\n\r\n"+
-		"Код действует один час. Если вы не запрашивали сброс, проигнорируйте письмо.\r\n", s.from, email, code); err != nil {
-		return errors.New("password recovery SMTP message write failed")
+	if _, err := fmt.Fprintf(data, "From: %s\r\nTo: %s\r\nSubject: %s\r\n"+
+		"MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s", s.from, email, subject, body); err != nil {
+		return errors.New("SMTP message write failed")
 	}
 	if err := data.Close(); err != nil {
-		return errors.New("password recovery SMTP message rejected")
+		return errors.New("SMTP message rejected")
 	}
 	return nil
 }

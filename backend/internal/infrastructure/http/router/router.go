@@ -6,6 +6,7 @@
 package router
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"time"
@@ -52,6 +53,7 @@ type Deps struct {
 	AdminKey       string
 	AdminOperators []middleware.AdminCredential
 	Log            *logger.Logger
+	PurchaseFunnel func(context.Context) ([3]int64, error)
 
 	// PublicRateLimit / AuthRateLimit let stricter limits apply to
 	// unauthenticated, credential-guessing-prone endpoints (login,
@@ -81,6 +83,16 @@ func New(d Deps) http.Handler {
 	metricsHandler := func(w http.ResponseWriter, r *http.Request) {
 		metrics.Handler(w, r)
 		d.Health.WriteReadinessMetric(w, r)
+		if d.PurchaseFunnel != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			defer cancel()
+			counts, err := d.PurchaseFunnel(ctx)
+			if err == nil {
+				metrics.WritePurchaseFunnel(w, counts)
+			} else {
+				d.Log.Error(ctx, err)
+			}
+		}
 	}
 	mux.HandleFunc("GET /metrics", metricsHandler)
 	mux.HandleFunc(v1("GET /metrics"), metricsHandler)
@@ -120,6 +132,8 @@ func New(d Deps) http.Handler {
 		mux.Handle(v1("POST /payments/telegram/create"), authMW(http.HandlerFunc(d.Payments.CreateTelegramPayment)))
 	}
 	mux.Handle(v1("GET /subscription"), authMW(http.HandlerFunc(d.Billing.GetSubscription)))
+	mux.Handle(v1("GET /subscription/reminders"), authMW(http.HandlerFunc(d.Billing.GetReminders)))
+	mux.Handle(v1("PUT /subscription/reminders"), authMW(http.HandlerFunc(d.Billing.UpdateReminders)))
 	mux.Handle(v1("POST /subscription/referral/rotate"), authMW(http.HandlerFunc(d.Billing.RotateReferralCode)))
 	mux.Handle(v1("POST /subscription/cancel"), authMW(http.HandlerFunc(d.Billing.CancelSubscription)))
 	mux.Handle(v1("GET /exclusions"), authMW(http.HandlerFunc(d.Exclusion.List)))
