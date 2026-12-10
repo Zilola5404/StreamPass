@@ -143,6 +143,19 @@ func (s *memorySessions) IsValid(_ context.Context, userID user.ID, tokenID user
 	return true, nil
 }
 
+func (s *memorySessions) Rotate(_ context.Context, userID user.ID, current, next user.RefreshTokenID) (time.Duration, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := sessionKey(userID, current)
+	exp := s.data[key]
+	if ttl := time.Until(exp); ttl > 0 {
+		delete(s.data, key)
+		s.data[sessionKey(userID, next)] = exp
+		return ttl, nil
+	}
+	return 0, nil
+}
+
 func (s *memorySessions) Revoke(_ context.Context, userID user.ID, tokenID user.RefreshTokenID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

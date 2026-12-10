@@ -127,8 +127,10 @@ type refreshRequest struct {
 }
 
 type refreshResponse struct {
-	AccessToken     string `json:"access_token"`
-	AccessExpiresAt string `json:"access_expires_at"`
+	AccessToken      string `json:"access_token"`
+	AccessExpiresAt  string `json:"access_expires_at"`
+	RefreshToken     string `json:"refresh_token,omitempty"`
+	RefreshExpiresAt string `json:"refresh_expires_at,omitempty"`
 }
 
 // Refresh handles "POST /refresh".
@@ -139,16 +141,21 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	access, err := h.svc.Refresh.Execute(r.Context(), req.RefreshToken)
+	access, err := h.svc.Refresh.Execute(r.Context(), req.RefreshToken, r.Header.Get("X-StreamPass-Refresh") == "rotate")
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
 	}
 
-	httpx.WriteJSON(w, http.StatusOK, refreshResponse{
+	response := refreshResponse{
 		AccessToken:     access.AccessToken,
 		AccessExpiresAt: access.AccessExpiresAt.Format(httpx.TimeFormat),
-	})
+		RefreshToken:    access.RefreshToken,
+	}
+	if access.RefreshToken != "" {
+		response.RefreshExpiresAt = access.RefreshExpiresAt.Format(httpx.TimeFormat)
+	}
+	httpx.WriteJSON(w, http.StatusOK, response)
 }
 
 type profileResponse struct {

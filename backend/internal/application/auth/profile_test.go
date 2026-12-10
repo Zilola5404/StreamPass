@@ -113,6 +113,9 @@ func (m *memSessions) Store(context.Context, user.ID, user.RefreshTokenID, time.
 func (m *memSessions) IsValid(context.Context, user.ID, user.RefreshTokenID) (bool, error) {
 	return true, nil
 }
+func (m *memSessions) Rotate(context.Context, user.ID, user.RefreshTokenID, user.RefreshTokenID) (time.Duration, error) {
+	return 0, nil
+}
 func (m *memSessions) Revoke(context.Context, user.ID, user.RefreshTokenID) error { return nil }
 func (m *memSessions) RevokeAll(context.Context, user.ID) error {
 	m.revoked++

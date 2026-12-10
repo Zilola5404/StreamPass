@@ -18,8 +18,11 @@ type SessionStore interface {
 	// Store persists a refresh token id for a user with a TTL matching the
 	// token's expiry, so Redis itself expires stale sessions.
 	Store(ctx context.Context, userID ID, tokenID RefreshTokenID, ttl time.Duration) error
-	// IsValid reports whether tokenID is still an active session for userID.
+	// IsValid validates a session for clients using the legacy refresh response.
 	IsValid(ctx context.Context, userID ID, tokenID RefreshTokenID) (bool, error)
+	// Rotate swaps the token and returns the original session's remaining lifetime.
+	// Zero signals an invalid token. A negative value signals reuse and family revocation.
+	Rotate(ctx context.Context, userID ID, current, next RefreshTokenID) (time.Duration, error)
 	// Revoke invalidates a single refresh token (used on logout).
 	Revoke(ctx context.Context, userID ID, tokenID RefreshTokenID) error
 	// RevokeAll invalidates every session for a user (used on password

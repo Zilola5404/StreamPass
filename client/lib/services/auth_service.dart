@@ -100,13 +100,18 @@ class AuthService {
     try {
       final res = await _client.post(
         Uri.parse('${apiBaseUrl}/refresh'),
-        headers: {'Content-Type': 'application/json'},
+        headers: {
+          'Content-Type': 'application/json',
+          'X-StreamPass-Refresh': 'rotate',
+        },
         body: jsonEncode({'refresh_token': refresh}),
       );
 
       if (res.statusCode != 200) {
         _log.error('auth', 'POST /refresh failed', {'status': '${res.statusCode}'});
-        await clearSession();
+        if (res.statusCode == 401 || res.statusCode == 403) {
+          await clearSession();
+        }
         return false;
       }
 
@@ -117,6 +122,10 @@ class AuthService {
         return false;
       }
 
+      final replacement = body?['refresh_token'] as String?;
+      if (replacement != null && replacement.isNotEmpty) {
+        await _tokens.write(_refreshKey, replacement);
+      }
       await _tokens.write(_tokenKey, token);
       await _tokens.remove(_legacyTokenKey);
       final expiresRaw = body?['access_expires_at'] as String?;

@@ -44,13 +44,18 @@ void main() {
     expect(result.error, contains('Сервис временно недоступен'));
   });
 
-  test('refreshSession stores a new access token', () async {
+  test('refreshSession stores the rotated refresh token for the next request', () async {
+    var expectedRefresh = 'refresh-abc';
     final client = _MockClient((request) async {
       expect(request.url.path, endsWith('/refresh'));
+      expect(request.headers['x-streampass-refresh'], 'rotate');
+      expect(jsonDecode((request as http.Request).body)['refresh_token'], expectedRefresh);
+      expectedRefresh = '$expectedRefresh-next';
       return http.Response(
         jsonEncode({
           'access_token': 'new-access',
           'access_expires_at': '2099-01-01T00:00:00Z',
+          'refresh_token': expectedRefresh,
         }),
         200,
         headers: {'content-type': 'application/json'},
@@ -69,6 +74,9 @@ void main() {
 
     expect(ok, isTrue);
     expect(await service.storedToken, 'new-access');
+    expect(await service.storedRefreshToken, 'refresh-abc-next');
+    expect(await service.refreshSession(), isTrue);
+    expect(await service.storedRefreshToken, 'refresh-abc-next-next');
   });
 
   test('concurrent refresh calls share one POST /refresh', () async {
@@ -101,6 +109,7 @@ void main() {
 
     expect(results, everyElement(isTrue));
     expect(refreshCalls, 1);
+    expect(await service.storedRefreshToken, 'refresh-abc');
   });
 
   test('ensureValidSession refreshes when access token expiry passed', () async {
