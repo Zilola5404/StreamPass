@@ -18,7 +18,16 @@ import (
 // domain-meaningful AppError.
 const pqUniqueViolationCode = "23505"
 
-const userSelectCols = `id, email, password_hash, created_at, updated_at, subscription_active_until, banned_at, trial_started_at, trial_ends_at, entitlement_source, COALESCE(plan_code, ''), subscription_canceled_at, referral_code`
+const userSelectCols = `id, email, password_hash, created_at, updated_at, subscription_active_until,
+	banned_at, trial_started_at, trial_ends_at, entitlement_source,
+	COALESCE((
+		SELECT period.plan_code
+		FROM subscription_periods AS period
+		WHERE period.user_id = users.id AND period.revoked_at IS NULL
+			AND period.starts_at <= statement_timestamp() AND period.starts_at < users.subscription_active_until
+		ORDER BY period.starts_at DESC, period.payment_id DESC
+		LIMIT 1
+	), users.plan_code, ''), subscription_canceled_at, referral_code`
 
 // UserRepository implements user.Repository against the "users" table.
 type UserRepository struct {
@@ -238,14 +247,17 @@ func (r *UserRepository) CancelAutoRenew(ctx context.Context, id user.ID, now ti
 
 // ClearSubscription removes Premium access.
 func (r *UserRepository) ClearSubscription(ctx context.Context, id user.ID, now time.Time) error {
-	const q = `UPDATE users SET subscription_active_until = NULL, updated_at = $2 WHERE id = $1`
-	res, err := r.db.ExecContext(ctx, q, id, now)
-	if err != nil {
+	const q = `
+		WITH cleared AS (
+			UPDATE users SET subscription_active_until = NULL, updated_at = $2 WHERE id = $1 RETURNING id
+		), revoked AS (
+			UPDATE subscription_periods SET revoked_at = $2
+			WHERE user_id IN (SELECT id FROM cleared) AND revoked_at IS NULL
+		)
+		SELECT count(*) FROM cleared`
+	var n int
+	if err := r.db.QueryRowContext(ctx, q, id, now).Scan(&n); err != nil {
 		return apperrors.Wrap(apperrors.CodeInternal, "failed to clear subscription", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return apperrors.Wrap(apperrors.CodeInternal, "failed to confirm subscription clear", err)
 	}
 	if n == 0 {
 		return user.ErrNotFound(string(id))

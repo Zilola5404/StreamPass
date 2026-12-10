@@ -159,8 +159,11 @@ func creditPayment(ctx context.Context, tx *sql.Tx, id, chargeID string, tgUserI
 	var expiry sql.NullTime
 	var inviter sql.NullString
 	var referralRewardedAt sql.NullTime
-	if err := tx.QueryRowContext(ctx, `SELECT subscription_active_until, referred_by, referral_rewarded_at
-		FROM users WHERE id = $1 FOR UPDATE`, payment.UserID).Scan(&expiry, &inviter, &referralRewardedAt); err != nil {
+	var existingSource, existingPlan string
+	if err := tx.QueryRowContext(ctx, `SELECT subscription_active_until, referred_by, referral_rewarded_at,
+		COALESCE(entitlement_source, ''), COALESCE(plan_code, '')
+		FROM users WHERE id = $1 FOR UPDATE`, payment.UserID).
+		Scan(&expiry, &inviter, &referralRewardedAt, &existingSource, &existingPlan); err != nil {
 		return time.Time{}, false, err
 	}
 	if payment.Status != subscription.PaymentPending {
@@ -175,9 +178,22 @@ func creditPayment(ctx context.Context, tx *sql.Tx, id, chargeID string, tgUserI
 	if plan == "" {
 		plan = subscription.PlanPersonalBasic
 	}
+	startsAt := now
+	immediate := true
+	if base.After(now) && (existingSource == "paid" || existingSource == "admin" ||
+		(existingSource == "" && existingPlan != "")) {
+		startsAt = base
+		immediate = false
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO subscription_periods (payment_id, user_id, starts_at, ends_at, plan_code)
+		VALUES ($1, $2, $3, $4, $5)`, payment.ID, payment.UserID, startsAt, until, plan); err != nil {
+		return time.Time{}, false, err
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE users SET subscription_active_until = $2,
-		entitlement_source = 'paid', plan_code = $3, subscription_canceled_at = NULL,
-		updated_at = $4 WHERE id = $1`, payment.UserID, until, plan, now); err != nil {
+		entitlement_source = 'paid', plan_code = CASE WHEN $5 THEN $3 ELSE plan_code END,
+		subscription_canceled_at = NULL, updated_at = $4 WHERE id = $1`,
+		payment.UserID, until, plan, now, immediate); err != nil {
 		return time.Time{}, false, err
 	}
 	if payment.OrderID != "" {
