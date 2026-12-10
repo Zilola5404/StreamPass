@@ -30,6 +30,7 @@ jwt:
 
 admin:
   api_key: ${ADMIN_API_KEY}
+  operator_keys: ${ADMIN_OPERATOR_KEYS}
 
 smtp:
   host: ${SMTP_HOST}

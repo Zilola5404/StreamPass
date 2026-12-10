@@ -59,10 +59,17 @@ func (rl *RateLimiter) evictStale() {
 
 // Middleware returns the http middleware enforcing this limiter.
 func (rl *RateLimiter) Middleware() func(http.Handler) http.Handler {
+	return rl.middleware(clientIP)
+}
+
+func (rl *RateLimiter) AdminMiddleware() func(http.Handler) http.Handler {
+	return rl.middleware(func(r *http.Request) string { return AdminActorFromContext(r.Context()) })
+}
+
+func (rl *RateLimiter) middleware(key func(*http.Request) string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ip := clientIP(r)
-			if !rl.allow(ip) {
+			if !rl.allow(key(r)) {
 				writeRateLimited(w)
 				return
 			}

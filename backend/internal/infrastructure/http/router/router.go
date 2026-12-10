@@ -48,9 +48,10 @@ type Deps struct {
 	Admin     *handler.AdminHandler
 	Diag      *handler.DiagHandler
 
-	TokenVerifier middleware.TokenVerifier
-	AdminKey      string
-	Log           *logger.Logger
+	TokenVerifier  middleware.TokenVerifier
+	AdminKey       string
+	AdminOperators []middleware.AdminCredential
+	Log            *logger.Logger
 
 	// PublicRateLimit / AuthRateLimit let stricter limits apply to
 	// unauthenticated, credential-guessing-prone endpoints (login,
@@ -64,7 +65,8 @@ func New(d Deps) http.Handler {
 	mux := http.NewServeMux()
 
 	authMW := middleware.RequireAuth(d.TokenVerifier)
-	adminMW := middleware.RequireAdminKey(d.AdminKey)
+	adminLimit := middleware.NewRateLimiter(120, time.Minute)
+	adminMW := middleware.Chain(middleware.RequireAdminKey(d.AdminKey, d.AdminOperators...), adminLimit.AdminMiddleware())
 	strictLimiter := middleware.NewRateLimiter(d.PublicRateLimit, d.PublicWindow)
 
 	// --- Public, unauthenticated endpoints ---

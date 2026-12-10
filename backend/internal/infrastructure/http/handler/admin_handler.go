@@ -6,6 +6,7 @@ import (
 
 	adminsvc "streampass/backend/internal/application/admin"
 	httpx "streampass/backend/internal/infrastructure/http"
+	"streampass/backend/internal/infrastructure/http/middleware"
 )
 
 type AdminHandler struct {
@@ -64,13 +65,6 @@ type grantPremiumRequest struct {
 	Days int `json:"days"`
 }
 
-func adminActor(r *http.Request) string {
-	if v := r.Header.Get("X-Admin-Actor"); v != "" {
-		return v
-	}
-	return "admin"
-}
-
 // GrantPremium handles POST /users/{id}/subscription.
 func (h *AdminHandler) GrantPremium(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
@@ -86,7 +80,7 @@ func (h *AdminHandler) GrantPremium(w http.ResponseWriter, r *http.Request) {
 	if req.Days == 0 {
 		req.Days = 30
 	}
-	u, err := h.svc.GrantPremium(r.Context(), adminActor(r), id, req.Days)
+	u, err := h.svc.GrantPremium(r.Context(), middleware.AdminActorFromContext(r.Context()), id, req.Days)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
@@ -101,7 +95,7 @@ func (h *AdminHandler) RevokePremium(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, httpx.ErrMissingPathValue("id"))
 		return
 	}
-	u, err := h.svc.RevokePremium(r.Context(), adminActor(r), id)
+	u, err := h.svc.RevokePremium(r.Context(), middleware.AdminActorFromContext(r.Context()), id)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
@@ -116,7 +110,7 @@ func (h *AdminHandler) BanUser(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, httpx.ErrMissingPathValue("id"))
 		return
 	}
-	u, err := h.svc.BanUser(r.Context(), adminActor(r), id)
+	u, err := h.svc.BanUser(r.Context(), middleware.AdminActorFromContext(r.Context()), id)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return
@@ -131,7 +125,7 @@ func (h *AdminHandler) UnbanUser(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, httpx.ErrMissingPathValue("id"))
 		return
 	}
-	u, err := h.svc.UnbanUser(r.Context(), adminActor(r), id)
+	u, err := h.svc.UnbanUser(r.Context(), middleware.AdminActorFromContext(r.Context()), id)
 	if err != nil {
 		httpx.WriteError(w, err)
 		return

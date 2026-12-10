@@ -7,9 +7,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"streampass/backend/internal/application/billing"
+	"streampass/backend/internal/infrastructure/postgres"
 )
 
 type tokenPair struct {
@@ -164,6 +166,34 @@ func TestAuth_registerLoginRefreshLogout(t *testing.T) {
 	}, nil)
 	if status == http.StatusOK {
 		t.Fatalf("refresh after logout should fail, got %#v", refreshBody)
+	}
+}
+
+func TestAdminMutationRecordsAuthenticatedActor(t *testing.T) {
+	db := StartPostgres(t)
+	h, _ := NewTestHandler(t, db)
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	const email = "admin-target@example.test"
+	code, _, _ := postJSON(t, srv, "/api/v1/register", map[string]string{
+		"email": email, "password": "password123",
+	}, nil)
+	if code != http.StatusCreated {
+		t.Fatalf("register status: %d", code)
+	}
+	account, err := postgres.NewUserRepository(db).FindByEmail(context.Background(), email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _, _ = postJSON(t, srv, "/api/v1/users/"+string(account.ID)+"/subscription", map[string]int{"days": 7},
+		map[string]string{"X-Admin-Key": testAdminKey, "X-Admin-Actor": "forged-name"})
+	if code != http.StatusOK {
+		t.Fatalf("grant status: %d", code)
+	}
+	entries, err := postgres.NewAuditRepository(db).List(context.Background(), 1)
+	if err != nil || len(entries) != 1 || !strings.HasPrefix(entries[0].Actor, "key-") ||
+		entries[0].TargetID != string(account.ID) || entries[0].Action != "grant_premium" {
+		t.Fatalf("verified actor was not recorded: %v", err)
 	}
 }
 

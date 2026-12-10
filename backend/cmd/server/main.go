@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -56,6 +57,10 @@ func main() {
 func run() error {
 	configPath := envOr("CONFIG_PATH", "config.yaml")
 	cfg, err := config.NewFileLoader(configPath).Load()
+	if err != nil {
+		return err
+	}
+	operators, err := validateCredentials(cfg.StringOr("jwt.secret", ""), cfg.StringOr("admin.api_key", ""), cfg.StringOr("admin.operator_keys", ""))
 	if err != nil {
 		return err
 	}
@@ -110,6 +115,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	deps.AdminOperators = operators
 	if access != nil {
 		listener, err := net.Listen("tcp", cfg.StringOr("relay_access.listen", "127.0.0.1:8090"))
 		if err != nil {
@@ -154,6 +160,36 @@ func run() error {
 	}
 
 	return serveWithGracefulShutdown(ctx, srv, log)
+}
+
+var operatorName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$`)
+
+func validateCredentials(jwt, adminKey, operatorKeys string) ([]middleware.AdminCredential, error) {
+	validKey := func(value string) bool {
+		return len(value) >= 32 && !strings.ContainsAny(value, " \r\n\t") && value != "change-me-to-a-long-random-string"
+	}
+	if !validKey(jwt) {
+		return nil, errors.New("JWT_SECRET must be a non-default secret of at least 32 bytes without whitespace")
+	}
+	if !validKey(adminKey) || adminKey == jwt {
+		return nil, errors.New("ADMIN_API_KEY must be a separate non-default secret of at least 32 bytes without whitespace")
+	}
+	if operatorKeys == "" {
+		return nil, nil
+	}
+	usedNames := make(map[string]bool)
+	usedKeys := map[string]bool{adminKey: true, jwt: true}
+	var operators []middleware.AdminCredential
+	for _, entry := range strings.Split(operatorKeys, ",") {
+		name, key, ok := strings.Cut(strings.TrimSpace(entry), "=")
+		if !ok || !operatorName.MatchString(name) || strings.HasPrefix(name, "key-") || usedNames[name] ||
+			!validKey(key) || usedKeys[key] {
+			return nil, errors.New("ADMIN_OPERATOR_KEYS must use unique operator names and strong keys in name=key entries")
+		}
+		usedNames[name], usedKeys[key] = true, true
+		operators = append(operators, middleware.AdminCredential{Actor: name, Key: key})
+	}
+	return operators, nil
 }
 
 // buildDeps constructs every infrastructure adapter and application

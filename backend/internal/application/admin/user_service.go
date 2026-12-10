@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -107,7 +108,7 @@ func (s *UserService) GrantPremium(ctx context.Context, actor, userID string, da
 		s.log.Error(ctx, err)
 		return nil, err
 	}
-	_ = s.audit.Append(ctx, &user.AuditEntry{
+	s.appendAudit(ctx, &user.AuditEntry{
 		Actor: actor, Action: "grant_premium", TargetType: "user", TargetID: string(u.ID),
 		Detail:    map[string]any{"days": days, "until": until.Format(time.RFC3339)},
 		CreatedAt: now,
@@ -131,7 +132,7 @@ func (s *UserService) RevokePremium(ctx context.Context, actor, userID string) (
 		s.log.Error(ctx, err)
 		return nil, err
 	}
-	_ = s.audit.Append(ctx, &user.AuditEntry{
+	s.appendAudit(ctx, &user.AuditEntry{
 		Actor: actor, Action: "revoke_premium", TargetType: "user", TargetID: string(u.ID),
 		CreatedAt: now,
 	})
@@ -159,7 +160,7 @@ func (s *UserService) BanUser(ctx context.Context, actor, userID string) (*UserS
 	if s.sessions != nil {
 		_ = s.sessions.RevokeAll(ctx, u.ID)
 	}
-	_ = s.audit.Append(ctx, &user.AuditEntry{
+	s.appendAudit(ctx, &user.AuditEntry{
 		Actor: actor, Action: "ban_user", TargetType: "user", TargetID: string(u.ID),
 		CreatedAt: now,
 	})
@@ -180,7 +181,7 @@ func (s *UserService) UnbanUser(ctx context.Context, actor, userID string) (*Use
 		s.log.Error(ctx, err)
 		return nil, err
 	}
-	_ = s.audit.Append(ctx, &user.AuditEntry{
+	s.appendAudit(ctx, &user.AuditEntry{
 		Actor: actor, Action: "unban_user", TargetType: "user", TargetID: string(u.ID),
 		CreatedAt: now,
 	})
@@ -216,8 +217,17 @@ func (s *UserService) RecordAudit(ctx context.Context, actor, action, targetType
 	if s.audit == nil {
 		return
 	}
-	_ = s.audit.Append(ctx, &user.AuditEntry{
+	s.appendAudit(ctx, &user.AuditEntry{
 		Actor: actor, Action: action, TargetType: targetType, TargetID: targetID,
 		Detail: detail, CreatedAt: s.clock.Now(),
 	})
+}
+
+func (s *UserService) appendAudit(ctx context.Context, entry *user.AuditEntry) {
+	// The operation has already committed. Retrying it can repeat an entitlement change.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.audit.Append(ctx, entry); err != nil {
+		s.log.Error(ctx, err, slog.String("audit_action", entry.Action), slog.String("actor", entry.Actor), slog.String("target_id", entry.TargetID))
+	}
 }
