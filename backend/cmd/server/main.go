@@ -106,7 +106,10 @@ func run() error {
 			return err
 		}
 	}
-	deps := buildDeps(ctx, cfg, db, redis, log, resetMailer, access)
+	deps, err := buildDeps(ctx, cfg, db, redis, log, resetMailer, access)
+	if err != nil {
+		return err
+	}
 	if access != nil {
 		listener, err := net.Listen("tcp", cfg.StringOr("relay_access.listen", "127.0.0.1:8090"))
 		if err != nil {
@@ -157,7 +160,7 @@ func run() error {
 // service and returns the router.Deps struct main() hands to router.New.
 // Kept as one function (rather than spread across main) so the full
 // dependency graph is visible in one place.
-func buildDeps(ctx context.Context, cfg *config.Config, db *sql.DB, redis *redisclient.Client, log *logger.Logger, resetMailer authsvc.ResetMailer, access *relaysvc.Access) router.Deps {
+func buildDeps(ctx context.Context, cfg *config.Config, db *sql.DB, redis *redisclient.Client, log *logger.Logger, resetMailer authsvc.ResetMailer, access *relaysvc.Access) (router.Deps, error) {
 	// --- Infrastructure adapters ---
 	userRepo := postgres.NewUserRepository(db)
 	deviceRepo := postgres.NewDeviceRepository(db)
@@ -214,7 +217,10 @@ func buildDeps(ctx context.Context, cfg *config.Config, db *sql.DB, redis *redis
 	if maxDevices <= 0 {
 		maxDevices = 2
 	}
-	loginUC := authsvc.NewLoginUseCase(userRepo, deviceRepo, hasher, tokens, sessions, authsvc.SystemClock{}, maxDevices, log)
+	loginUC, err := authsvc.NewLoginUseCase(userRepo, deviceRepo, hasher, tokens, sessions, authsvc.SystemClock{}, maxDevices, log)
+	if err != nil {
+		return router.Deps{}, err
+	}
 	logoutUC := authsvc.NewLogoutUseCase(tokens, sessions, log)
 	refreshUC := authsvc.NewRefreshUseCase(tokens, sessions, log)
 	getProfileUC := authsvc.NewGetProfileUseCase(userRepo, log)
@@ -284,7 +290,7 @@ func buildDeps(ctx context.Context, cfg *config.Config, db *sql.DB, redis *redis
 		Log:             log,
 		PublicRateLimit: cfg.IntOr("rate_limit.public_requests_per_window", 20),
 		PublicWindow:    cfg.DurationOr("rate_limit.public_window", time.Minute),
-	}
+	}, nil
 }
 
 // idGeneratorAdapter adapts shared/idgen to the auth.IDGenerator port.

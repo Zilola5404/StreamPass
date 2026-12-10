@@ -23,14 +23,15 @@ type LoginInput struct {
 
 // LoginUseCase implements "POST /login" (spec section 13/22).
 type LoginUseCase struct {
-	repo       user.Repository
-	devices    user.DeviceRepository
-	hasher     PasswordHasher
-	tokens     TokenIssuer
-	sessions   user.SessionStore
-	clock      Clock
-	maxDevices int
-	log        *logger.Logger
+	repo            user.Repository
+	devices         user.DeviceRepository
+	hasher          PasswordHasher
+	unknownUserHash string
+	tokens          TokenIssuer
+	sessions        user.SessionStore
+	clock           Clock
+	maxDevices      int
+	log             *logger.Logger
 }
 
 // NewLoginUseCase wires the use case via constructor injection.
@@ -43,14 +44,18 @@ func NewLoginUseCase(
 	clock Clock,
 	maxDevices int,
 	log *logger.Logger,
-) *LoginUseCase {
+) (*LoginUseCase, error) {
 	if maxDevices <= 0 {
 		maxDevices = 2
 	}
+	unknownUserHash, err := hasher.Hash(idgen.New())
+	if err != nil {
+		return nil, apperrors.Wrap(apperrors.CodeInternal, "failed to initialize login verification", err)
+	}
 	return &LoginUseCase{
 		repo: repo, devices: devices, hasher: hasher, tokens: tokens,
-		sessions: sessions, clock: clock, maxDevices: maxDevices, log: log.With("login"),
-	}
+		unknownUserHash: unknownUserHash, sessions: sessions, clock: clock, maxDevices: maxDevices, log: log.With("login"),
+	}, nil
 }
 
 // Execute verifies credentials and, on success, issues a fresh token pair
@@ -62,6 +67,8 @@ func (uc *LoginUseCase) Execute(ctx context.Context, in LoginInput) (*TokenPair,
 	if err != nil {
 		var appErr *apperrors.AppError
 		if errors.As(err, &appErr) && appErr.Code == apperrors.CodeNotFound {
+			// Use the same password verification cost even when there is no account.
+			uc.hasher.Verify(uc.unknownUserHash, in.Password)
 			return nil, apperrors.New(apperrors.CodeInvalidCredentials, "invalid email or password")
 		}
 		uc.log.Error(ctx, err)

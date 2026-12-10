@@ -118,6 +118,38 @@ func (s *stubTokens) ParseRefreshToken(string) (user.ID, user.RefreshTokenID, er
 	return "", "", nil
 }
 
+type recordingHasher struct {
+	plainHasher
+	verified []string
+}
+
+func (h *recordingHasher) Verify(hash, password string) bool {
+	h.verified = append(h.verified, hash)
+	return h.plainHasher.Verify(hash, password)
+}
+
+func TestLoginVerifiesPasswordForUnknownEmail(t *testing.T) {
+	ctx := context.Background()
+	users := newMemUsers()
+	if err := users.Create(ctx, user.NewUser("u1", "known@example.test", "h:password", time.Now())); err != nil {
+		t.Fatal(err)
+	}
+	hasher := &recordingHasher{}
+	uc, err := auth.NewLoginUseCase(users, nil, hasher, nil, nil, auth.SystemClock{}, 2, logger.New("test", "error"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, email := range []string{"unknown@example.test", "known@example.test"} {
+		_, err := uc.Execute(ctx, auth.LoginInput{Email: email, Password: "wrong"})
+		if apperrors.CodeOf(err) != apperrors.CodeInvalidCredentials {
+			t.Fatalf("login result: %v", err)
+		}
+	}
+	if len(hasher.verified) != 2 || hasher.verified[0] == "" || hasher.verified[1] != "h:password" {
+		t.Fatal("existing and missing accounts must each verify a hash")
+	}
+}
+
 func TestLoginDeviceLimit(t *testing.T) {
 	users := newMemUsers()
 	devices := newMemDevices()
@@ -125,10 +157,13 @@ func TestLoginDeviceLimit(t *testing.T) {
 	u := user.NewUser("u1", "a@b.c", "h:pass", now)
 	_ = users.Create(context.Background(), u)
 
-	uc := auth.NewLoginUseCase(
+	uc, err := auth.NewLoginUseCase(
 		users, devices, plainHasher{}, &stubTokens{}, &memSessions{},
 		auth.SystemClock{}, 2, logger.New("test", "error"),
 	)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	for i, id := range []string{"d1", "d2"} {
 		_, err := uc.Execute(context.Background(), auth.LoginInput{
@@ -139,7 +174,7 @@ func TestLoginDeviceLimit(t *testing.T) {
 		}
 	}
 
-	_, err := uc.Execute(context.Background(), auth.LoginInput{
+	_, err = uc.Execute(context.Background(), auth.LoginInput{
 		Email: "a@b.c", Password: "pass", DeviceID: "d3", DeviceName: "Tablet",
 	})
 	if err == nil {

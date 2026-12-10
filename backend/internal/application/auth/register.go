@@ -68,17 +68,6 @@ func (uc *RegisterUseCase) Execute(ctx context.Context, email, password string, 
 		return nil, err
 	}
 
-	if _, err := uc.repo.FindByEmail(ctx, email); err == nil {
-		return nil, apperrors.New(apperrors.CodeAlreadyExists, "email already registered").
-			WithDetails(map[string]any{"field": "email"})
-	} else {
-		var appErr *apperrors.AppError
-		if !errors.As(err, &appErr) || appErr.Code != apperrors.CodeNotFound {
-			uc.log.Error(ctx, err)
-			return nil, apperrors.Wrap(apperrors.CodeInternal, "failed to check existing user", err)
-		}
-	}
-
 	hash, err := uc.hasher.Hash(password)
 	if err != nil {
 		uc.log.Error(ctx, err)

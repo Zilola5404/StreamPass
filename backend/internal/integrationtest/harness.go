@@ -268,7 +268,10 @@ func newTestHandler(t *testing.T, db *sql.DB, access *relaysvc.Access) (http.Han
 
 	registerUC := authsvc.NewRegisterUseCase(userRepo, hasher, idGen{}, authsvc.SystemClock{}, log).
 		WithTrialHours(authsvc.DefaultTrialHours)
-	loginUC := authsvc.NewLoginUseCase(userRepo, deviceRepo, hasher, tokens, sessions, authsvc.SystemClock{}, 3, log)
+	loginUC, err := authsvc.NewLoginUseCase(userRepo, deviceRepo, hasher, tokens, sessions, authsvc.SystemClock{}, 3, log)
+	if err != nil {
+		t.Fatal(err)
+	}
 	logoutUC := authsvc.NewLogoutUseCase(tokens, sessions, log)
 	refreshUC := authsvc.NewRefreshUseCase(tokens, sessions, log)
 	resetTokens := newMemoryResetTokens()
