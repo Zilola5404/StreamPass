@@ -15,10 +15,11 @@ import (
 type RelayHandler struct {
 	svc     *relaysvc.Service
 	billing *billing.Service
+	access  *relaysvc.Access
 }
 
-func NewRelayHandler(svc *relaysvc.Service, billingService *billing.Service) *RelayHandler {
-	return &RelayHandler{svc: svc, billing: billingService}
+func NewRelayHandler(svc *relaysvc.Service, billingService *billing.Service, access *relaysvc.Access) *RelayHandler {
+	return &RelayHandler{svc: svc, billing: billingService, access: access}
 }
 
 type serverDTO struct {
@@ -68,13 +69,51 @@ func (h *RelayHandler) ListAvailable(w http.ResponseWriter, r *http.Request) {
 	}
 
 	dtos := make([]serverDTO, len(servers))
+	var credential string
+	if h.access != nil && entitlement.AccessAllowed && len(servers) > 0 {
+		credential, err = h.access.Credential(r.Context(), userID)
+		if err != nil {
+			httpx.WriteError(w, err)
+			return
+		}
+	}
 	for i, s := range servers {
 		dtos[i] = toServerDTO(s)
 		if !entitlement.AccessAllowed {
 			dtos[i].ConnectionConfig = ""
+		} else if h.access != nil && s.ConnectionConfig != "" {
+			dtos[i].ConnectionConfig, err = relaysvc.PersonalURI(s.ConnectionConfig, userID, credential)
+			if err != nil {
+				dtos[i].ConnectionConfig = ""
+				dtos[i].Healthy = false
+			}
 		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, dtos)
+}
+
+// Authenticate handles the Hysteria HTTP callback on the private listener.
+func (h *RelayHandler) Authenticate(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Auth string `json:"auth"`
+	}
+	if h.access == nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	if err := httpx.DecodeJSON(r, &request); err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	id, err := h.access.Authenticate(r.Context(), request.Auth)
+	if err != nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, struct {
+		OK bool   `json:"ok"`
+		ID string `json:"id,omitempty"`
+	}{OK: id != "", ID: id})
 }
 
 // ListRegions returns the canonical region catalog (ТЗ Этап 6).

@@ -120,6 +120,27 @@ go test -v -timeout 1m -run TestIntegrationHysteria ./internal/hyconfig/
 
 Ожидание: `hysteria handshake OK`, foreign IP ≈ IP relay.
 
+## Персональная авторизация relay
+
+На сервере с backend и Hysteria настройте закрытые адреса для двух обратных вызовов. Callback backend публикуется Docker только на `127.0.0.1:8090`. Для Traffic Stats API используйте адрес шлюза Docker, доступный контейнеру по имени `host.docker.internal`. Этот адрес остаётся внутренним для VPS.
+
+```yaml
+auth:
+  type: http
+  http:
+    url: http://127.0.0.1:8090/auth
+
+trafficStats:
+  listen: <docker-host-gateway-ip>:9999
+  secret: <RELAY_STATS_SECRET>
+```
+
+Задайте в серверном `.env` случайные `RELAY_ACCESS_KEY`, `RELAY_STATS_SECRET` и `RELAY_STATS_URL=http://host.docker.internal:9999`. Длина каждого секрета — минимум 32 байта. Секреты в репозиторий не добавляйте. Для региональных relay на отдельных VPS нужен отдельный приватный маршрут для callback и Traffic Stats API.
+
+В режиме персональной авторизации храните в каталоге URI без общего пароля. Backend вставляет учётные данные пользователя после проверки подписки. При блокировке, истечении доступа или смене пароля старые реквизиты перестают работать. Активные сессии проверяются каждые 30 секунд.
+
+Переключайте backend и Hysteria в одном окне обслуживания. Перед заменой сохраните оба конфига и проверьте маршруты между backend и закрытым Traffic Stats API. После переключения проверьте подключение с действующим доступом и отключение после блокировки тестовой учётной записи.
+
 ## SSH
 
 - Backend + native relay: `ssh root@212.43.156.33`

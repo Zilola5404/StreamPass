@@ -60,6 +60,10 @@ services:
       SMTP_FROM: ${SMTP_FROM:-}
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      RELAY_ACCESS_KEY: ${RELAY_ACCESS_KEY:-}
+      RELAY_AUTH_LISTEN: ":8090"
+      RELAY_STATS_URL: ${RELAY_STATS_URL:-}
+      RELAY_STATS_SECRET: ${RELAY_STATS_SECRET:-}
       PLATEGA_MERCHANT_ID: ${PLATEGA_MERCHANT_ID:-}
       PLATEGA_SECRET: ${PLATEGA_SECRET:-}
       PLATEGA_RETURN_URL: ${PLATEGA_RETURN_URL:-}
@@ -70,6 +74,10 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
       STREAMPASS_PUBLIC_URL: ${STREAMPASS_PUBLIC_URL:-https://194-150-220-106.nip.io}
+    ports:
+      - "127.0.0.1:8090:8090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
   healthmonitor:
     build:
       context: .

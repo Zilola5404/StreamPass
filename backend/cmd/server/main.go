@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -30,7 +31,9 @@ import (
 	"streampass/backend/internal/domain/subscription"
 	"streampass/backend/internal/domain/user"
 	"streampass/backend/internal/infrastructure/http/handler"
+	"streampass/backend/internal/infrastructure/http/middleware"
 	"streampass/backend/internal/infrastructure/http/router"
+	"streampass/backend/internal/infrastructure/hysteria"
 	"streampass/backend/internal/infrastructure/mail"
 	"streampass/backend/internal/infrastructure/payment/platega"
 	"streampass/backend/internal/infrastructure/payment/telegram"
@@ -90,7 +93,39 @@ func run() error {
 		}
 		resetMailer = sender
 	}
-	deps := buildDeps(ctx, cfg, db, redis, log, resetMailer)
+	var access *relaysvc.Access
+	var relaySessions *hysteria.Sessions
+	if key := cfg.StringOr("relay_access.key", ""); key != "" {
+		access, err = relaysvc.NewAccess(postgres.NewUserRepository(db), key, time.Now)
+		if err != nil {
+			return err
+		}
+		relaySessions, err = hysteria.NewSessions(cfg.StringOr("relay_access.stats_url", ""),
+			cfg.StringOr("relay_access.stats_secret", ""), access)
+		if err != nil {
+			return err
+		}
+	}
+	deps := buildDeps(ctx, cfg, db, redis, log, resetMailer, access)
+	if access != nil {
+		listener, err := net.Listen("tcp", cfg.StringOr("relay_access.listen", "127.0.0.1:8090"))
+		if err != nil {
+			return err
+		}
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST /auth", deps.Relay.Authenticate)
+		private := &http.Server{
+			Handler: middleware.LimitBody(4096)(mux), ReadHeaderTimeout: 2 * time.Second,
+			ReadTimeout: 4 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 15 * time.Second,
+		}
+		defer private.Close()
+		go func() {
+			if err := private.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Error(ctx, err)
+			}
+		}()
+		go relaySessions.Run(ctx, log)
+	}
 	go deps.Diag.RunRetention(ctx)
 
 	if tg := telegram.New(cfg.StringOr("billing.telegram_bot_token", "")); tg.Enabled() {
@@ -122,7 +157,7 @@ func run() error {
 // service and returns the router.Deps struct main() hands to router.New.
 // Kept as one function (rather than spread across main) so the full
 // dependency graph is visible in one place.
-func buildDeps(ctx context.Context, cfg *config.Config, db *sql.DB, redis *redisclient.Client, log *logger.Logger, resetMailer authsvc.ResetMailer) router.Deps {
+func buildDeps(ctx context.Context, cfg *config.Config, db *sql.DB, redis *redisclient.Client, log *logger.Logger, resetMailer authsvc.ResetMailer, access *relaysvc.Access) router.Deps {
 	// --- Infrastructure adapters ---
 	userRepo := postgres.NewUserRepository(db)
 	deviceRepo := postgres.NewDeviceRepository(db)
@@ -235,7 +270,7 @@ func buildDeps(ctx context.Context, cfg *config.Config, db *sql.DB, redis *redis
 	return router.Deps{
 		Auth:            handler.NewAuthHandler(authService),
 		Rule:            handler.NewRuleHandler(ruleService),
-		Relay:           handler.NewRelayHandler(relayService, billingService),
+		Relay:           handler.NewRelayHandler(relayService, billingService, access),
 		Telemetry:       handler.NewTelemetryHandler(telemetryService),
 		Config:          handler.NewConfigHandler(configService),
 		Billing:         billingHandler,

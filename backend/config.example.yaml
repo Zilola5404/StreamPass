@@ -38,6 +38,12 @@ smtp:
   username: ${SMTP_USERNAME}
   password: ${SMTP_PASSWORD}
 
+relay_access:
+  key: ${RELAY_ACCESS_KEY}
+  listen: ${RELAY_AUTH_LISTEN}
+  stats_url: ${RELAY_STATS_URL}
+  stats_secret: ${RELAY_STATS_SECRET}
+
 rate_limit:
   public_requests_per_window: 20
   public_window: 1m

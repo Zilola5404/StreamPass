@@ -229,6 +229,10 @@ func (f *fakePayments) Succeed(id string) {
 
 // NewTestHandler wires a full HTTP API against the given DB (mirrors buildDeps).
 func NewTestHandler(t *testing.T, db *sql.DB) (http.Handler, *fakePayments) {
+	return newTestHandler(t, db, nil)
+}
+
+func newTestHandler(t *testing.T, db *sql.DB, access *relaysvc.Access) (http.Handler, *fakePayments) {
 	t.Helper()
 	log := logger.New("integrationtest", "error")
 	sessions := newMemorySessions()
@@ -277,7 +281,7 @@ func NewTestHandler(t *testing.T, db *sql.DB) (http.Handler, *fakePayments) {
 	h := router.New(router.Deps{
 		Auth:            handler.NewAuthHandler(authService),
 		Rule:            handler.NewRuleHandler(rulesvc.NewService(ruleRepo, rulesvc.SystemClock{}, log)),
-		Relay:           handler.NewRelayHandler(relaysvc.NewService(relayRepo, log), billingService),
+		Relay:           handler.NewRelayHandler(relaysvc.NewService(relayRepo, log), billingService, access),
 		Telemetry:       handler.NewTelemetryHandler(telemetrysvc.NewService(telemetryRepo, telemetrysvc.SystemClock{}, log)),
 		Config:          handler.NewConfigHandler(configsvcpkg.NewService(appConfigRepo, configsvcpkg.SystemClock{}, log)),
 		Billing:         handler.NewBillingHandler(billingService, ""),
