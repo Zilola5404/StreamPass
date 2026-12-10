@@ -106,9 +106,15 @@ void main() {
     await tester.enterText(find.byType(TextField).at(0), 'new@example.com');
     await tester.enterText(find.byType(TextField).at(1), 'password');
     await tester.tap(find.text('Создать аккаунт'));
-    await pumpFrames(tester, frames: 60);
+    await pumpFrames(tester);
 
     expect(backend.registerCalls, 1);
+    expect(find.text('Отправлять диагностику?'), findsOneWidget);
+    await tester.tap(find.text('Пропустить'));
+    await pumpFrames(tester, frames: 60);
+
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool('sp_diagnostics_consent_v2'), isFalse);
     expect(find.byType(HomeScreen), findsOneWidget);
   });
 
