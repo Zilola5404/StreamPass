@@ -173,7 +173,9 @@ func (h *BillingHandler) HandlePlategaWebhook(w http.ResponseWriter, r *http.Req
 		return
 	}
 	status := strings.ToUpper(strings.TrimSpace(cb.Status))
-	if status != "CONFIRMED" && status != "CANCELED" && status != "CANCELLED" {
+	switch status {
+	case "CONFIRMED", "CANCELED", "CANCELLED", "CHARGEBACKED", "REFUNDED":
+	default:
 		httpx.WriteJSON(w, http.StatusOK, map[string]string{"ok": "ignored"})
 		return
 	}

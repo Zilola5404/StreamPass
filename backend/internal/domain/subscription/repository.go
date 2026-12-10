@@ -15,6 +15,8 @@ type PaymentRepository interface {
 	// Credit atomically settles a pending payment, extends access and updates its order.
 	Credit(ctx context.Context, id, chargeID string, tgUserID *int64, now time.Time) (time.Time, bool, error)
 	CancelPending(ctx context.Context, id string) error
+	// Refund records a full reversal and reports whether the purchased period could be reconciled.
+	Refund(ctx context.Context, id string, now time.Time) (bool, error)
 	ListByUserID(ctx context.Context, userID string) ([]*Payment, error)
 }
 

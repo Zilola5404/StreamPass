@@ -177,7 +177,9 @@ func (p *Provider) FetchPaymentStatus(ctx context.Context, providerPaymentID str
 	switch strings.ToUpper(out.Status) {
 	case "CONFIRMED", "SUCCESS", "SUCCEEDED", "PAID":
 		return billing.PaymentStatusSucceeded, nil
-	case "CANCELED", "CANCELLED", "FAILED", "CHARGEBACKED":
+	case "CHARGEBACKED", "REFUNDED":
+		return billing.PaymentStatusRefunded, nil
+	case "CANCELED", "CANCELLED", "FAILED":
 		return billing.PaymentStatusCanceled, nil
 	default:
 		return billing.PaymentStatusPending, nil

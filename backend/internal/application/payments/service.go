@@ -64,6 +64,9 @@ func (s *Service) HandleTelegramUpdate(ctx context.Context, upd tg.Update) error
 	if upd.Message != nil && upd.Message.SuccessfulPayment != nil {
 		return s.handleSuccessfulPayment(ctx, upd.Message)
 	}
+	if upd.Message != nil && upd.Message.RefundedPayment != nil {
+		return s.handleRefundedPayment(ctx, upd.Message.RefundedPayment)
+	}
 	if upd.Message != nil && strings.HasPrefix(strings.TrimSpace(upd.Message.Text), "/buy") {
 		return s.handleBuy(ctx, upd.Message)
 	}
@@ -92,6 +95,23 @@ func matchesTelegramInvoice(payment *subscription.Payment, currency string, amou
 		currency == payment.Currency && amount > 0 && int64(amount) == payment.AmountRUB
 }
 
+func (s *Service) handleRefundedPayment(ctx context.Context, refund *tg.RefundedPayment) error {
+	payment, err := s.payments.FindByID(ctx, refund.InvoicePayload)
+	if err != nil {
+		return err
+	}
+	if !matchesTelegramInvoice(payment, refund.Currency, refund.TotalAmount) || refund.TelegramPaymentChargeID == "" {
+		return apperrors.New(apperrors.CodeInvalidInput, "telegram refund does not match invoice")
+	}
+	if payment.Status == subscription.PaymentPending {
+		return apperrors.New(apperrors.CodeUnavailable, "original Telegram payment has not settled")
+	}
+	if payment.TxHash != refund.TelegramPaymentChargeID {
+		return apperrors.New(apperrors.CodeInvalidInput, "telegram refund charge does not match payment")
+	}
+	return s.billing.RecordRefund(ctx, payment.ID)
+}
+
 func (s *Service) handleSuccessfulPayment(ctx context.Context, msg *tg.Message) error {
 	sp := msg.SuccessfulPayment
 	payment, err := s.payments.FindByID(ctx, sp.InvoicePayload)
@@ -100,6 +120,9 @@ func (s *Service) handleSuccessfulPayment(ctx context.Context, msg *tg.Message) 
 	}
 	if !matchesTelegramInvoice(payment, sp.Currency, sp.TotalAmount) || sp.TelegramPaymentChargeID == "" {
 		return apperrors.New(apperrors.CodeInvalidInput, "telegram payment does not match invoice")
+	}
+	if payment.Status == subscription.PaymentRefunded {
+		return nil
 	}
 	var tgUID *int64
 	if msg.From != nil {

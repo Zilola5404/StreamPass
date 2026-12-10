@@ -304,6 +304,84 @@ func (r *PaymentRepository) CancelPending(ctx context.Context, id string) error 
 	return tx.Commit()
 }
 
+func (r *PaymentRepository) Refund(ctx context.Context, id string, now time.Time) (bool, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	payment, err := scanPayment(tx.QueryRowContext(ctx, `SELECT `+paymentSelectCols+` FROM payments WHERE id = $1 FOR UPDATE`, id))
+	if err != nil {
+		return false, err
+	}
+	if payment.Status != subscription.PaymentSucceeded && payment.Status != subscription.PaymentPending {
+		return true, nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE payments SET status = $2 WHERE id = $1`, id, subscription.PaymentRefunded); err != nil {
+		return false, err
+	}
+	if payment.Status == subscription.PaymentPending {
+		if payment.OrderID != "" {
+			if _, err := tx.ExecContext(ctx, `UPDATE orders SET status = $2 WHERE id = $1 AND status = $3`,
+				payment.OrderID, subscription.OrderCanceled, subscription.OrderPending); err != nil {
+				return false, err
+			}
+		}
+		return true, tx.Commit()
+	}
+	userID := payment.UserID
+	var expiry sql.NullTime
+	if err := tx.QueryRowContext(ctx, `SELECT subscription_active_until FROM users WHERE id = $1 FOR UPDATE`, userID).
+		Scan(&expiry); err != nil {
+		return false, err
+	}
+	var starts, ends time.Time
+	var wasRevoked sql.NullTime
+	err = tx.QueryRowContext(ctx, `SELECT starts_at, ends_at, revoked_at FROM subscription_periods WHERE payment_id = $1`, id).
+		Scan(&starts, &ends, &wasRevoked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, tx.Commit()
+	}
+	if err != nil {
+		return false, err
+	}
+	if !wasRevoked.Valid {
+		if _, err := tx.ExecContext(ctx, `UPDATE subscription_periods SET revoked_at = $2 WHERE payment_id = $1`, id, now); err != nil {
+			return false, err
+		}
+		if expiry.Valid && expiry.Time.After(now) {
+			purchasedFrom := ends.Add(-time.Duration(payment.PeriodDays) * 24 * time.Hour)
+			from := laterTime(starts, purchasedFrom)
+			from = laterTime(from, now)
+			remaining := ends.Sub(from)
+			if remaining > 0 {
+				// Shift later purchases by the remaining time removed from this one.
+				if _, err := tx.ExecContext(ctx, `UPDATE subscription_periods
+					SET starts_at = starts_at - $3 * interval '1 microsecond',
+					    ends_at = ends_at - $3 * interval '1 microsecond'
+					WHERE user_id = $1 AND starts_at >= $2 AND revoked_at IS NULL`, userID, ends, remaining.Microseconds()); err != nil {
+					return false, err
+				}
+				until := laterTime(expiry.Time.Add(-remaining), now)
+				if _, err := tx.ExecContext(ctx, `UPDATE users SET subscription_active_until = $2, updated_at = $3,
+					entitlement_source = CASE WHEN trial_ends_at > $3 AND $2 <= trial_ends_at THEN 'trial' ELSE entitlement_source END,
+					plan_code = CASE WHEN $4 THEN NULL ELSE plan_code END WHERE id = $1`,
+					userID, until, now, !starts.After(now)); err != nil {
+					return false, err
+				}
+			}
+		}
+	}
+	return true, tx.Commit()
+}
+
+func laterTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}
+
 // ListByUserID returns payments for a user, newest first.
 func (r *PaymentRepository) ListByUserID(ctx context.Context, userID string) ([]*subscription.Payment, error) {
 	q := `SELECT ` + paymentSelectCols + ` FROM payments WHERE user_id = $1 ORDER BY created_at DESC`

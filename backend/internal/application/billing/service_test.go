@@ -81,6 +81,13 @@ func (m *memPayRepo) ListByUserID(context.Context, string) ([]*subscription.Paym
 	return nil, nil
 }
 
+func (m *memPayRepo) Refund(_ context.Context, id string, _ time.Time) (bool, error) {
+	if p := m.byID[id]; p != nil && p.Status == subscription.PaymentSucceeded {
+		p.Status = subscription.PaymentRefunded
+	}
+	return true, nil
+}
+
 type memOrders struct {
 	byID     map[string]*subscription.Order
 	checkout map[string]string
@@ -294,14 +301,9 @@ func TestListPlansCanonicalOnly(t *testing.T) {
 }
 
 func TestResolvePlanAliases(t *testing.T) {
-	svc := billing.NewService(nil, nil, nil, &fakeProvider{}, []billing.Plan{
-		{Code: "personal_basic", Title: "Basic", AmountRUB: 299, PeriodDays: 30},
-		{Code: "personal_pro", Title: "Pro", AmountRUB: 499, PeriodDays: 30},
-	}, fixedClock{t: time.Now()}, logger.New("test", "error"))
-
 	// CreatePayment with legacy alias must resolve (no panic / unknown plan).
 	users := &memUsersBilling{u: &user.User{ID: "u1", Email: "a@b.c"}}
-	svc = billing.NewService(users, newMemPay(), newMemOrders(), &fakeProvider{status: billing.PaymentStatusPending}, []billing.Plan{
+	svc := billing.NewService(users, newMemPay(), newMemOrders(), &fakeProvider{status: billing.PaymentStatusPending}, []billing.Plan{
 		{Code: "personal_basic", Title: "Basic", AmountRUB: 299, PeriodDays: 30},
 		{Code: "personal_pro", Title: "Pro", AmountRUB: 499, PeriodDays: 30},
 	}, fixedClock{t: time.Now()}, logger.New("test", "error"))

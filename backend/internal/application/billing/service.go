@@ -270,15 +270,12 @@ func (s *Service) CreatePaymentForOrder(ctx context.Context, userID user.ID, pla
 
 func (s *Service) startCheckout(ctx context.Context, userID user.ID, plan Plan, orderID string) (string, error) {
 	paymentID := idgen.New()
-	provider := "yookassa"
 	currency := plan.Currency
 	if currency == "" {
 		currency = "RUB"
 	}
 	amount := plan.AmountRUB
 	periodDays := plan.PeriodDays
-	providerPaymentID := paymentID
-	var url string
 
 	if s.telegram != nil {
 		payment := &subscription.Payment{
@@ -306,14 +303,13 @@ func (s *Service) startCheckout(ctx context.Context, userID user.ID, plan Plan, 
 			s.log.Error(ctx, err)
 			return "", apperrors.Wrap(apperrors.CodePaymentFailed, "failed to create telegram invoice", err)
 		}
-		url = link
 		s.log.Info(ctx, "telegram invoice created",
 			slog.String("payment_id", paymentID),
 			slog.String("order_id", orderID),
 			slog.String("plan", plan.Code),
 			slog.Int64("stars", amount),
 		)
-		return url, nil
+		return link, nil
 	}
 
 	id, confURL, err := s.provider.CreatePayment(ctx, string(userID), plan.AmountRUB, "StreamPass "+plan.Title)
@@ -321,20 +317,16 @@ func (s *Service) startCheckout(ctx context.Context, userID user.ID, plan Plan, 
 		s.log.Error(ctx, err)
 		return "", apperrors.Wrap(apperrors.CodePaymentFailed, "failed to create payment", err)
 	}
-	providerPaymentID = id
-	url = confURL
-	provider = s.providerName()
-
 	payment := &subscription.Payment{
 		ID:         paymentID,
 		UserID:     string(userID),
-		ProviderID: providerPaymentID,
+		ProviderID: id,
 		OrderID:    orderID,
 		AmountRUB:  amount,
 		PeriodDays: periodDays,
 		Status:     subscription.PaymentPending,
 		CreatedAt:  s.clock.Now(),
-		Provider:   provider,
+		Provider:   s.providerName(),
 		Currency:   currency,
 		Tariff:     plan.Code,
 	}
@@ -343,7 +335,7 @@ func (s *Service) startCheckout(ctx context.Context, userID user.ID, plan Plan, 
 		return "", apperrors.Wrap(apperrors.CodeInternal, "failed to record pending payment", err)
 	}
 
-	return url, nil
+	return confURL, nil
 }
 
 func (s *Service) providerName() string {
@@ -369,7 +361,7 @@ func (s *Service) handleWebhook(ctx context.Context, name, providerPaymentID str
 	if err != nil {
 		return err
 	}
-	if payment.Status == subscription.PaymentSucceeded {
+	if payment.Status == subscription.PaymentRefunded {
 		return nil
 	}
 
@@ -395,6 +387,9 @@ func (s *Service) handleWebhook(ctx context.Context, name, providerPaymentID str
 	if status == PaymentStatusPending && name == "platega" {
 		return apperrors.New(apperrors.CodeUnavailable, "payment confirmation is pending")
 	}
+	if status == PaymentStatusRefunded {
+		return s.RecordRefund(ctx, payment.ID)
+	}
 	if status == PaymentStatusCanceled {
 		return s.payments.CancelPending(ctx, payment.ID)
 	}
@@ -403,6 +398,15 @@ func (s *Service) handleWebhook(ctx context.Context, name, providerPaymentID str
 	}
 
 	_, _, err = s.payments.Credit(ctx, payment.ID, "", nil, s.clock.Now())
+	return err
+}
+
+// RecordRefund applies an already verified full reversal without initiating a refund.
+func (s *Service) RecordRefund(ctx context.Context, paymentID string) error {
+	reconciled, err := s.payments.Refund(ctx, paymentID, s.clock.Now())
+	if err == nil && !reconciled {
+		s.log.Info(ctx, "refund on historical payment requires entitlement review", slog.String("payment_id", paymentID))
+	}
 	return err
 }
 

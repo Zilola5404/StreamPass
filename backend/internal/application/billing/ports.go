@@ -21,6 +21,7 @@ const (
 	PaymentStatusPending   PaymentStatus = "PENDING"
 	PaymentStatusSucceeded PaymentStatus = "SUCCEEDED"
 	PaymentStatusCanceled  PaymentStatus = "CANCELED"
+	PaymentStatusRefunded  PaymentStatus = "REFUNDED"
 )
 
 // PaymentProvider is the port every payment provider integration

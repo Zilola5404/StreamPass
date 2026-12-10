@@ -171,6 +171,8 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
         return 'Ожидает';
       case 'FAILED':
         return 'Ошибка';
+      case 'REFUNDED':
+        return 'Возвращён';
       default:
         return status;
     }
