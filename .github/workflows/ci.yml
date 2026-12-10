@@ -45,12 +45,15 @@ jobs:
           if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
             base="$BASE_SHA"
           fi
-          unformatted=$(git diff --name-only -z --diff-filter=ACMR "$base" HEAD -- \
-            'backend/*.go' 'shared/*.go' 'client/go_core/*.go' 'scripts/*.go' | xargs -0 -r gofmt -l)
-          if [[ -n "$unformatted" ]]; then
-            echo "$unformatted"
-            exit 1
-          fi
+          unformatted=0
+          while IFS= read -r -d '' path; do
+            if ! diff -q --strip-trailing-cr "$path" <(gofmt "$path") >/dev/null; then
+              echo "gofmt: $path"
+              unformatted=1
+            fi
+          done < <(git diff --name-only -z --diff-filter=ACMR "$base" HEAD -- \
+            'backend/*.go' 'shared/*.go' 'client/go_core/*.go' 'scripts/*.go')
+          exit "$unformatted"
       - name: Test backend with the race detector
         run: go test -race ./... -count=1 -timeout 15m
       - name: Test TCP underlay
