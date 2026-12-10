@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/apernet/hysteria/core/v2/client"
 	"github.com/apernet/hysteria/extras/v2/obfs"
@@ -29,7 +30,6 @@ type Parsed struct {
 	SNI        string
 	ObfsType   string
 	ObfsPass   string
-	Insecure   bool
 	PinSHA256  string
 	MTU        uint32
 }
@@ -46,9 +46,7 @@ func BuildClientConfig(connectionConfig, relayHost string, relayPort int) (*clie
 		return nil, nil, fmt.Errorf("resolve server: %w", err)
 	}
 
-	tlsConfig := client.TLSConfig{
-		InsecureSkipVerify: parsed.Insecure,
-	}
+	tlsConfig := client.TLSConfig{}
 	if parsed.SNI != "" {
 		tlsConfig.ServerName = parsed.SNI
 	} else if host, _, err := net.SplitHostPort(parsed.ServerHost); err == nil && host != "" {
@@ -56,14 +54,24 @@ func BuildClientConfig(connectionConfig, relayHost string, relayPort int) (*clie
 	}
 
 	if parsed.PinSHA256 != "" {
-		pin := normalizeCertHash(parsed.PinSHA256)
+		// With a pin the exact certificate is the trust anchor, even for
+		// self-signed relays. Verification remains mandatory in this callback.
+		tlsConfig.InsecureSkipVerify = true
 		tlsConfig.VerifyPeerCertificate = func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 			if len(rawCerts) == 0 {
 				return fmt.Errorf("no certificate presented")
 			}
 			sum := sha256.Sum256(rawCerts[0])
-			if hex.EncodeToString(sum[:]) != pin {
+			if hex.EncodeToString(sum[:]) != parsed.PinSHA256 {
 				return fmt.Errorf("certificate pin mismatch")
+			}
+			cert, err := x509.ParseCertificate(rawCerts[0])
+			if err != nil {
+				return fmt.Errorf("invalid pinned certificate: %w", err)
+			}
+			now := time.Now()
+			if now.Before(cert.NotBefore) || now.After(cert.NotAfter) {
+				return fmt.Errorf("pinned certificate is outside its validity period")
 			}
 			return nil
 		}
@@ -95,14 +103,13 @@ func Parse(connectionConfig, relayHost string, relayPort int) (*Parsed, error) {
 		}
 		return &Parsed{
 			ServerHost: net.JoinHostPort(relayHost, strconv.Itoa(relayPort)),
-			Insecure:   true,
 			MTU:        defaultMTU,
 		}, nil
 	}
 
 	u, err := url.Parse(connectionConfig)
 	if err != nil {
-		return nil, fmt.Errorf("parse connection config: %w", err)
+		return nil, fmt.Errorf("invalid relay connection URI")
 	}
 	if u.Scheme != "hysteria2" && u.Scheme != "hy2" {
 		return nil, fmt.Errorf("unsupported scheme %q", u.Scheme)
@@ -126,7 +133,10 @@ func Parse(connectionConfig, relayHost string, relayPort int) (*Parsed, error) {
 		}
 	}
 
-	q := u.Query()
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return nil, fmt.Errorf("invalid relay query")
+	}
 	if obfsType := q.Get("obfs"); obfsType != "" {
 		parsed.ObfsType = strings.ToLower(obfsType)
 		parsed.ObfsPass = q.Get("obfs-password")
@@ -134,15 +144,16 @@ func Parse(connectionConfig, relayHost string, relayPort int) (*Parsed, error) {
 	if sni := q.Get("sni"); sni != "" {
 		parsed.SNI = sni
 	}
-	if insecure, err := strconv.ParseBool(q.Get("insecure")); err == nil {
-		parsed.Insecure = insecure
-	} else {
-		// Relay certificates are self-signed in MVP deployments.
-		parsed.Insecure = q.Get("pinSHA256") == ""
+	for _, value := range q["insecure"] {
+		if insecure, err := strconv.ParseBool(value); err != nil || insecure {
+			return nil, fmt.Errorf("relay TLS verification is required")
+		}
 	}
-	if pin := q.Get("pinSHA256"); pin != "" {
-		parsed.PinSHA256 = pin
-		parsed.Insecure = false
+	if q.Has("pinSHA256") {
+		parsed.PinSHA256 = normalizeCertHash(q.Get("pinSHA256"))
+		if parsed.PinSHA256 == "" || len(q["pinSHA256"]) != 1 {
+			return nil, fmt.Errorf("invalid relay certificate pin")
+		}
 	}
 	return parsed, nil
 }
@@ -205,8 +216,12 @@ func wrapObfs(conn net.PacketConn, obfsType, obfsPass string) (net.PacketConn, e
 
 func normalizeCertHash(value string) string {
 	value = strings.TrimSpace(value)
-	if decoded, err := base64.StdEncoding.DecodeString(value); err == nil {
+	hexPin := strings.ToLower(strings.ReplaceAll(value, ":", ""))
+	if decoded, err := hex.DecodeString(hexPin); err == nil && len(decoded) == sha256.Size {
+		return hexPin
+	}
+	if decoded, err := base64.StdEncoding.DecodeString(value); err == nil && len(decoded) == sha256.Size {
 		return hex.EncodeToString(decoded)
 	}
-	return strings.ToLower(strings.ReplaceAll(value, ":", ""))
+	return ""
 }

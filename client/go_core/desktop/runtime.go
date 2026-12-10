@@ -5,8 +5,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
-	"strings"
 	"sync"
 
 	"github.com/apernet/hysteria/core/v2/client"
@@ -37,14 +35,6 @@ func (r *runtime) start(req Request, emit func(Event)) error {
 	emit(Event{Type: "log", Message: "[vpn] CONNECT_REQUESTED platform=windows"})
 	emit(Event{Type: "status", Event: "connecting", Relay: req.RelayHost})
 	emit(Event{Type: "log", Message: fmt.Sprintf("[vpn] STAGE mtu=%d networkMode=%s", req.MTU, req.NetworkMode)})
-
-	if req.ConnectionConfig != "" && strings.Contains(req.ConnectionConfig, "insecure=1") {
-		allowInsecure := os.Getenv("STREAMPASS_ALLOW_INSECURE") == "1" || req.NetworkMode == "direct_test"
-		if !allowInsecure {
-			return fmt.Errorf("insecure=1 forbidden in production: use pinSHA256 in connection_config (dev: STREAMPASS_ALLOW_INSECURE=1)")
-		}
-		emit(Event{Type: "log", Message: "[vpn] WARN insecure=1 allowed (dev only - set pinSHA256 before production ship)"})
-	}
 
 	// Leftover StreamPass 0.0.0.0/0 from a crash blackholes everything — clear first.
 	if err := protect.ClearStaleTunnelDefaultRoute(); err != nil {

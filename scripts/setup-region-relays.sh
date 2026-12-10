@@ -13,7 +13,6 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 AUTH_PASSWORD="${AUTH_PASSWORD:?Set AUTH_PASSWORD}"
 OBFS_PASSWORD="${OBFS_PASSWORD:?Set OBFS_PASSWORD}"
-HOST_IP="${HOST_IP:-$(curl -fsSL -4 ifconfig.me 2>/dev/null || echo 212.43.156.33)}"
 
 if [[ ! -x /usr/local/bin/hysteria ]]; then
   echo "hysteria binary missing — run setup-relay-hysteria.sh first" >&2
@@ -26,6 +25,7 @@ fi
 
 mkdir -p /etc/hysteria/regions
 install -m 0644 "$SCRIPT_DIR/relay-egress.acl" /etc/hysteria/relay-egress.acl
+PIN_SHA256=$(openssl x509 -in /etc/hysteria/cert.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d :)
 
 declare -A PORTS=(
   [de]=8443
@@ -93,8 +93,8 @@ EOF
   systemctl --no-pager --full status "$unit" | head -n 8 || true
   ss -ulnp | grep ":${port}" || echo "WARN: port ${port} not listening"
 
-  echo "URI ${code}: hysteria2://${AUTH_PASSWORD}@${HOST_IP}:${port}/?obfs=salamander&obfs-password=${OBFS_PASSWORD}&pinSHA256=\${RELAY_PIN_SHA256}&sni=${HOST_IP}#${city}"
-  echo "  (dev only: add &insecure=1 — production: use pinSHA256, see docs/RelayServers.md)"
+  echo "Region ${code} UDP ${port}"
 done
 
 echo "Done. Register with: ADMIN_API_KEY=... bash scripts/register-region-relays.sh"
+echo "RELAY_PIN_SHA256=${PIN_SHA256}"

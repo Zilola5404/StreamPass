@@ -111,7 +111,8 @@ systemctl status hysteria --no-pager || true
 ss -lunp | grep ":${LISTEN_PORT}" || true
 
 PUBLIC_IP=$(curl -fsSL -4 ifconfig.me 2>/dev/null || hostname -I | awk '{print $1}')
+PIN_SHA256=$(openssl x509 -in /etc/hysteria/cert.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d :)
 echo ""
 echo "=== Done ==="
-echo "connection_config:"
-echo "hysteria2://${AUTH_PASSWORD}@${PUBLIC_IP}:${LISTEN_PORT}/?obfs=salamander&obfs-password=${OBFS_PASSWORD}#StreamPass"
+echo "Relay endpoint: ${PUBLIC_IP}:${LISTEN_PORT}"
+echo "RELAY_PIN_SHA256=${PIN_SHA256}"

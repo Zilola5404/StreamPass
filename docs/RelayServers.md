@@ -44,8 +44,9 @@ Hiddify split-профили для ручной проверки — тольк
 hysteria2://<AUTH_PASSWORD>@212.43.156.33:443/?obfs=salamander&obfs-password=<OBFS_PASSWORD>
 ```
 
-Для test-relay с self-signed TLS добавьте `&insecure=1` **только** в dev/staging.
-В production используйте валидный сертификат или `pinSHA256=...` — без `insecure=1`.
+Для самоподписанного сертификата добавьте в URI `&pinSHA256=<отпечаток>`.
+При публичном сертификате клиент проверяет цепочку доверия и имя сервера.
+При использовании короткоживущего сертификата Let's Encrypt оставьте проверку по цепочке, чтобы продление не требовало менять URI.
 
 ### nl-amsterdam-1 — Hiddify relay
 
