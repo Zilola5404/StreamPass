@@ -85,14 +85,14 @@
 ## 6. Замечания по безопасности (Security Review)
 
 1. **[CRITICAL] Хранение секретов подключения в Plaintext (БД и API):**
-   - В таблице `relay_servers` поле `connection_config` содержит секретные токены/пароли подключения вида `hysteria2://streampass-secure-auth@...`. Данные передаются на клиент в незашифрованном JSON-ответе без маскирования и хранятся в PostgreSQL в открытом виде.
+   - В таблице `relay_servers` поле `connection_config` содержит секретные токены/пароли подключения вида `hysteria2://[REDACTED RELAY CREDENTIAL]@...`. Данные передаются на клиент в незашифрованном JSON-ответе без маскирования и хранятся в PostgreSQL в открытом виде.
 2. **[MAJOR] Бинарные и конфиденциальные артефакты в Git-репозитории:**
    - В корне репозитория находятся файлы Microsoft Word: `StreamPass MVP v1.docx`, `Задача разработчику.docx`, `~$дача разработчику.docx`.
    - В репозитории закоммичен собранный бинарный AAR-файл `streampasscore.aar` (25.7 МБ), что противоречит правилу `docs/00_ProjectRules.md` §5 ("Не коммитить build artifacts, streampasscore.aar").
 3. **[MAJOR] Отсутствие Refresh Token Rotation и Revocation List:**
    - JWT Refresh токен завязан на генерацию випадной строки и запись в Redis, но процедура постоянной ротации (refresh token rotation) с инвалидацией всей цепочки при компрометации реализована частично.
 4. **[MINOR] Hardcoded значения в конфигурациях:**
-   - В `docker-compose.hysteria-test.yml` и скриптах тестирования используются статические пароли `streampass-secure-auth` и `streampass-relay-2024`.
+   - В `docker-compose.hysteria-test.yml` и скриптах тестирования используются статические пароли `[REDACTED RELAY CREDENTIAL]` и `[REDACTED LEGACY RELAY CREDENTIAL]`.
 
 ---
 

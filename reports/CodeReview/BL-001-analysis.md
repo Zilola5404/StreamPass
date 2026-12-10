@@ -175,7 +175,7 @@ ConnectionConfig string
 
 Example format from ТЗ / docs:
 ```
-hysteria2://streampass-secure-auth@212.43.159.198:443/?obfs=salamander&obfs-password=streampass-relay-2024#StreamPass
+hysteria2://[REDACTED RELAY CREDENTIAL]@212.43.159.198:443/?obfs=salamander&obfs-password=[REDACTED LEGACY RELAY CREDENTIAL]#StreamPass
 ```
 
 **Implication:** go_core must parse **full hysteria2:// URI**, not just use `host` + `port` + password separately. Fields `relayHost`/`relayPort` may be redundant if URI is complete — but should remain for backward compatibility / validation.

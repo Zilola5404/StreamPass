@@ -47,11 +47,11 @@ CI (см. `docs/03_CurrentState.md`: GitHub Actions всё ещё ❌).
 Оба файла содержат буквально:
 
 ```
-hysteria2://streampass-secure-auth@212.43.156.33:443/?obfs=salamander&obfs-password=streampass-relay-2024&insecure=1
+hysteria2://[REDACTED RELAY CREDENTIAL]@212.43.156.33:443/?obfs=salamander&obfs-password=[REDACTED LEGACY RELAY CREDENTIAL]&insecure=1
 ```
 
-Это реальный auth-пароль (`streampass-secure-auth`) и obfs-пароль
-(`streampass-relay-2024`) от боевого/тестового relay, закоммиченные
+Это реальный auth-пароль (`[REDACTED RELAY CREDENTIAL]`) и obfs-пароль
+(`[REDACTED LEGACY RELAY CREDENTIAL]`) от боевого/тестового relay, закоммиченные
 в текст документации и в PowerShell-скрипт. Прямое нарушение
 `docs/00_ProjectRules.md` §5 («Не коммитить: .env, секреты...») и §8
 («Хранить секреты в коде... только `${ENV}`»), а также

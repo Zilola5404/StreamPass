@@ -34,7 +34,7 @@
 
 ### 2. Go integration tests (local relay)
 
-Relay URI: `hysteria2://streampass-secure-auth@127.0.0.1:8443/?obfs=salamander&obfs-password=streampass-relay-2024`
+Relay URI: `hysteria2://[REDACTED RELAY CREDENTIAL]@127.0.0.1:8443/?obfs=salamander&obfs-password=[REDACTED LEGACY RELAY CREDENTIAL]`
 
 | Test | Result |
 |------|--------|
