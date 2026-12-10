@@ -217,7 +217,7 @@ func (h *BillingHandler) GetSubscription(w http.ResponseWriter, r *http.Request)
 	}
 
 	resp := subscriptionResponse{
-		ReferralCode:  string(userID),
+		ReferralCode:  info.ReferralCode,
 		Status:        string(info.Status),
 		Source:        info.Source,
 		PlanCode:      info.PlanCode,
@@ -236,6 +236,20 @@ func (h *BillingHandler) GetSubscription(w http.ResponseWriter, r *http.Request)
 		resp.TrialEndsAt = &formatted
 	}
 	httpx.WriteJSON(w, http.StatusOK, resp)
+}
+
+func (h *BillingHandler) RotateReferralCode(w http.ResponseWriter, r *http.Request) {
+	userID, ok := middleware.UserIDFromContext(r.Context())
+	if !ok {
+		httpx.WriteError(w, httpx.ErrUnauthenticated())
+		return
+	}
+	code, err := h.svc.RotateReferralCode(r.Context(), userID)
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]string{"referral_code": code})
 }
 
 // CancelSubscription handles "POST /subscription/cancel" (authenticated).

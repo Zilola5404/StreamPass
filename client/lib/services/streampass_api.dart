@@ -72,6 +72,11 @@ class StreamPassApi {
     return SubscriptionInfo.fromJson(body as Map<String, dynamic>);
   }
 
+  Future<String> rotateReferralCode() async {
+    final body = await _post('/subscription/referral/rotate', <String, dynamic>{});
+    return (body as Map<String, dynamic>)['referral_code'] as String;
+  }
+
   Future<String> createOrder(String planCode) async {
     final body = await _post('/orders', {
       'plan_code': planCode,

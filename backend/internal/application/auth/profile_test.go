@@ -40,6 +40,20 @@ func (m *memUsers) FindByEmail(_ context.Context, email string) (*user.User, err
 	cp := *u
 	return &cp, nil
 }
+func (m *memUsers) FindByReferralCode(_ context.Context, code string) (*user.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, u := range m.byID {
+		if u.ReferralCode == code {
+			cp := *u
+			return &cp, nil
+		}
+	}
+	return nil, user.ErrNotFound("")
+}
+func (m *memUsers) RotateReferralCode(context.Context, user.ID) (string, error) {
+	return "", user.ErrNotFound("")
+}
 func (m *memUsers) FindByID(_ context.Context, id user.ID) (*user.User, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

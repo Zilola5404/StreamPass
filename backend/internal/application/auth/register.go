@@ -2,8 +2,8 @@ package auth
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 
@@ -32,6 +32,8 @@ type RegisterUseCase struct {
 // DefaultTrialHours is the free-trial length in wall-clock hours (BILLING-002 SSOT).
 // Config key: billing.trial_hours (default 72). Never trust client/device clock.
 const DefaultTrialHours = 72
+
+var referralCodePattern = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{8}$`)
 
 // NewRegisterUseCase wires the use case via constructor injection — every
 // dependency is an interface (Dependency Injection / Interface First).
@@ -85,11 +87,11 @@ func (uc *RegisterUseCase) Execute(ctx context.Context, email, password string, 
 
 	var referredBy *user.ID
 	if len(referralCode) > 0 && strings.TrimSpace(referralCode[0]) != "" {
-		code := strings.ToLower(strings.TrimSpace(referralCode[0]))
-		if _, err := hex.DecodeString(code); len(code) != 64 || err != nil {
+		code := strings.ToUpper(strings.TrimSpace(referralCode[0]))
+		if !referralCodePattern.MatchString(code) {
 			return nil, apperrors.New(apperrors.CodeInvalidInput, "invalid referral code")
 		}
-		inviter, err := uc.repo.FindByID(ctx, user.ID(code))
+		inviter, err := uc.repo.FindByReferralCode(ctx, code)
 		if err != nil {
 			var appErr *apperrors.AppError
 			if errors.As(err, &appErr) && appErr.Code == apperrors.CodeNotFound {

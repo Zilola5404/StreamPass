@@ -18,7 +18,7 @@ import (
 // domain-meaningful AppError.
 const pqUniqueViolationCode = "23505"
 
-const userSelectCols = `id, email, password_hash, created_at, updated_at, subscription_active_until, banned_at, trial_started_at, trial_ends_at, entitlement_source, COALESCE(plan_code, ''), subscription_canceled_at`
+const userSelectCols = `id, email, password_hash, created_at, updated_at, subscription_active_until, banned_at, trial_started_at, trial_ends_at, entitlement_source, COALESCE(plan_code, ''), subscription_canceled_at, referral_code`
 
 // UserRepository implements user.Repository against the "users" table.
 type UserRepository struct {
@@ -36,23 +36,26 @@ func (r *UserRepository) Create(ctx context.Context, u *user.User) error {
 		INSERT INTO users (
 			id, email, password_hash, created_at, updated_at,
 			subscription_active_until, trial_started_at, trial_ends_at, entitlement_source, referred_by
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING referral_code`
 
-	_, err := r.db.ExecContext(ctx, q,
-		u.ID, u.Email, u.PasswordHash, u.CreatedAt, u.UpdatedAt,
-		nullTime(u.SubscriptionActiveUntil),
-		nullTime(u.TrialStartedAt),
-		nullTime(u.TrialEndsAt),
-		nullString(u.EntitlementSource),
-		u.ReferredBy,
-	)
-	if err != nil {
+	for range 5 {
+		err := r.db.QueryRowContext(ctx, q,
+			u.ID, u.Email, u.PasswordHash, u.CreatedAt, u.UpdatedAt,
+			nullTime(u.SubscriptionActiveUntil), nullTime(u.TrialStartedAt),
+			nullTime(u.TrialEndsAt), nullString(u.EntitlementSource), u.ReferredBy,
+		).Scan(&u.ReferralCode)
+		if err == nil {
+			return nil
+		}
+		if referralCodeCollision(err) {
+			continue
+		}
 		if isUniqueViolation(err) {
 			return apperrors.New(apperrors.CodeAlreadyExists, "email already registered")
 		}
 		return apperrors.Wrap(apperrors.CodeInternal, "failed to insert user", err)
 	}
-	return nil
+	return apperrors.New(apperrors.CodeUnavailable, "could not allocate a unique referral code")
 }
 
 func nullTime(t *time.Time) any {
@@ -73,6 +76,35 @@ func nullString(s string) any {
 func (r *UserRepository) FindByEmail(ctx context.Context, email string) (*user.User, error) {
 	q := `SELECT ` + userSelectCols + ` FROM users WHERE lower(btrim(email)) = lower(btrim($1))`
 	return r.scanOne(r.db.QueryRowContext(ctx, q, email), email)
+}
+
+func (r *UserRepository) FindByReferralCode(ctx context.Context, code string) (*user.User, error) {
+	const q = `SELECT ` + userSelectCols + ` FROM users WHERE referral_code = $1 AND banned_at IS NULL`
+	return r.scanOne(r.db.QueryRowContext(ctx, q, code), "")
+}
+
+func (r *UserRepository) RotateReferralCode(ctx context.Context, id user.ID) (string, error) {
+	for range 5 {
+		var code string
+		err := r.db.QueryRowContext(ctx, `
+			WITH updated_code AS (SELECT new_referral_code() AS code)
+			UPDATE users SET referral_code = updated_code.code
+			FROM updated_code WHERE id = $1 AND referral_code <> updated_code.code
+			RETURNING referral_code`, id).Scan(&code)
+		if err == nil {
+			return code, nil
+		}
+		if referralCodeCollision(err) || errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		return "", apperrors.Wrap(apperrors.CodeInternal, "failed to renew referral code", err)
+	}
+	return "", apperrors.New(apperrors.CodeUnavailable, "could not allocate a new referral code")
+}
+
+func referralCodeCollision(err error) bool {
+	var pqErr *pq.Error
+	return errors.As(err, &pqErr) && pqErr.Code == pqUniqueViolationCode && pqErr.Constraint == "users_referral_code_key"
 }
 
 // FindByID looks up a user by ID.
@@ -100,7 +132,7 @@ func scanUser(scanner interface {
 	var entitlement sql.NullString
 	err := scanner.Scan(
 		&u.ID, &u.Email, &u.PasswordHash, &u.CreatedAt, &u.UpdatedAt,
-		&subUntil, &bannedAt, &trialStart, &trialEnd, &entitlement, &u.PlanCode, &canceledAt,
+		&subUntil, &bannedAt, &trialStart, &trialEnd, &entitlement, &u.PlanCode, &canceledAt, &u.ReferralCode,
 	)
 	if err != nil {
 		return nil, err

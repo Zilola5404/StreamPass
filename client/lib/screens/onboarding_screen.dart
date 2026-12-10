@@ -140,7 +140,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 TextField(
                   controller: _referralCtrl,
                   autocorrect: false,
-                  maxLength: 64,
+                  maxLength: 8,
                   decoration: const InputDecoration(
                     labelText: 'Код приглашения (необязательно)',
                     counterText: '',

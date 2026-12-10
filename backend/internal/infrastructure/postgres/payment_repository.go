@@ -157,7 +157,10 @@ func creditPayment(ctx context.Context, tx *sql.Tx, id, chargeID string, tgUserI
 		return time.Time{}, false, err
 	}
 	var expiry sql.NullTime
-	if err := tx.QueryRowContext(ctx, `SELECT subscription_active_until FROM users WHERE id = $1 FOR UPDATE`, payment.UserID).Scan(&expiry); err != nil {
+	var inviter sql.NullString
+	var referralRewardedAt sql.NullTime
+	if err := tx.QueryRowContext(ctx, `SELECT subscription_active_until, referred_by, referral_rewarded_at
+		FROM users WHERE id = $1 FOR UPDATE`, payment.UserID).Scan(&expiry, &inviter, &referralRewardedAt); err != nil {
 		return time.Time{}, false, err
 	}
 	if payment.Status != subscription.PaymentPending {
@@ -198,23 +201,62 @@ func creditPayment(ctx context.Context, tx *sql.Tx, id, chargeID string, tgUserI
 		id, subscription.PaymentSucceeded, now, chargeID, tgUserID); err != nil {
 		return time.Time{}, false, err
 	}
-	// The payment and the one-time referral bonus commit together.
-	if _, err := tx.ExecContext(ctx, `
-    WITH eligible AS (
-      UPDATE users SET referral_rewarded_at = $2
-      WHERE id = $1 AND referred_by IS NOT NULL AND referral_rewarded_at IS NULL
-      RETURNING referred_by
-    )
-    UPDATE users AS inviter
-    SET subscription_active_until = GREATEST(inviter.subscription_active_until, $2::timestamptz) + INTERVAL '72 hours',
-        entitlement_source = CASE WHEN COALESCE(inviter.entitlement_source, '') IN ('', 'trial') THEN 'referral'
-                                  ELSE inviter.entitlement_source END,
-        updated_at = $2
-    FROM eligible WHERE inviter.id = eligible.referred_by`,
-		payment.UserID, now); err != nil {
-		return time.Time{}, false, err
+	if inviter.Valid && !referralRewardedAt.Valid && payment.PeriodDays >= 30 && payment.AmountRUB > 0 {
+		if err := creditReferralBonus(ctx, tx, payment.UserID, inviter.String, tgUserID, now); err != nil {
+			return time.Time{}, false, err
+		}
 	}
 	return until, true, nil
+}
+
+// creditReferralBonus shares the payment transaction and serializes awards
+// for the inviter, including when several referrals pay concurrently.
+func creditReferralBonus(ctx context.Context, tx *sql.Tx, buyerID, inviterID string, tgUserID *int64, now time.Time) error {
+	var banned bool
+	err := tx.QueryRowContext(ctx, `SELECT banned_at IS NOT NULL FROM users WHERE id = $1 FOR UPDATE`, inviterID).Scan(&banned)
+	if errors.Is(err, sql.ErrNoRows) || banned {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var sameIdentity bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM user_devices AS buyer
+			JOIN user_devices AS inviter USING (device_id)
+			WHERE buyer.user_id = $1 AND inviter.user_id = $2
+		) OR EXISTS (
+			SELECT 1 FROM payments
+			WHERE user_id = $2 AND telegram_user_id = $3::bigint AND status = $4
+		)`, buyerID, inviterID, tgUserID, subscription.PaymentSucceeded).Scan(&sameIdentity); err != nil || sameIdentity {
+		return err
+	}
+
+	var awardCount int
+	err = tx.QueryRowContext(ctx, `
+		INSERT INTO referral_bonus_monthly (inviter_id, month_start, awarded)
+		VALUES ($1, date_trunc('month', $2::timestamptz AT TIME ZONE 'UTC')::date, 1)
+		ON CONFLICT (inviter_id, month_start) DO UPDATE SET awarded = referral_bonus_monthly.awarded + 1
+		WHERE referral_bonus_monthly.awarded < 5
+		RETURNING awarded`, inviterID, now).Scan(&awardCount)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET referral_rewarded_at = $2 WHERE id = $1`, buyerID, now); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `
+		UPDATE users
+		SET subscription_active_until = GREATEST(subscription_active_until, $2::timestamptz) + INTERVAL '72 hours',
+		    entitlement_source = CASE WHEN COALESCE(entitlement_source, '') IN ('', 'trial') THEN 'referral'
+		                              ELSE entitlement_source END,
+		    updated_at = $2
+		WHERE id = $1`, inviterID, now)
+	return err
 }
 
 // CancelPending records the provider's terminal failure and releases the open order.

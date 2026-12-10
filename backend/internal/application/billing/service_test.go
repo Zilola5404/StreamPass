@@ -141,6 +141,12 @@ func (m *memUsersBilling) Create(context.Context, *user.User) error { return nil
 func (m *memUsersBilling) FindByEmail(context.Context, string) (*user.User, error) {
 	return nil, user.ErrNotFound("x")
 }
+func (m *memUsersBilling) FindByReferralCode(context.Context, string) (*user.User, error) {
+	return nil, user.ErrNotFound("")
+}
+func (m *memUsersBilling) RotateReferralCode(context.Context, user.ID) (string, error) {
+	return m.u.ReferralCode, nil
+}
 func (m *memUsersBilling) FindByID(context.Context, user.ID) (*user.User, error) {
 	cp := *m.u
 	return &cp, nil

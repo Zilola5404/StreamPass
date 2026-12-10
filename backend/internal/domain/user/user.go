@@ -18,6 +18,7 @@ type ID string
 // (spec section 17, Security) — plaintext passwords never enter this type.
 type User struct {
 	ReferredBy   *ID
+	ReferralCode string
 	ID           ID
 	Email        string
 	PasswordHash string
@@ -73,6 +74,8 @@ func NewUser(id ID, email, passwordHash string, now time.Time) *User {
 type Repository interface {
 	Create(ctx context.Context, u *User) error
 	FindByEmail(ctx context.Context, email string) (*User, error)
+	FindByReferralCode(ctx context.Context, code string) (*User, error)
+	RotateReferralCode(ctx context.Context, id ID) (string, error)
 	FindByID(ctx context.Context, id ID) (*User, error)
 	// ExtendSubscription sets SubscriptionActiveUntil for a user. Owned by
 	// this port (not a separate subscription.Repository) because it's a

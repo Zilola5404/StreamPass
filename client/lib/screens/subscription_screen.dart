@@ -193,8 +193,11 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
   }
 
   Future<void> _showReferral() async {
-    final code = _info?.referralCode ?? '';
-    await showDialog<void>(
+    final incomingCode = _info?.referralCode ?? '';
+    final code = RegExp(r'^[0-9A-HJKMNP-TV-Z]{8}$').hasMatch(incomingCode)
+        ? incomingCode
+        : '';
+    final rotate = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Приведи друга'),
@@ -203,7 +206,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-                'Друг вводит твой код при регистрации. После его первой успешной оплаты ты получишь 3 дня доступа.'),
+                'Друг вводит твой код при регистрации. Когда он оплатит тариф на месяц или дольше, ты получишь 3 дня доступа. До пяти бонусов за календарный месяц.'),
             const SizedBox(height: 12),
             if (code.isEmpty)
               const Text('Код пока недоступен. Обнови экран подписки.')
@@ -216,6 +219,11 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
             onPressed: () => Navigator.pop(dialogContext),
             child: const Text('Закрыть'),
           ),
+          if (code.isNotEmpty)
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Заменить код'),
+            ),
           if (code.isNotEmpty)
             TextButton(
               onPressed: () async {
@@ -233,6 +241,33 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
         ],
       ),
     );
+    if (rotate != true || !mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Заменить код?'),
+        content: const Text('Старый код перестанет действовать при новых регистрациях.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Заменить')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await widget.api.rotateReferralCode();
+      if (!mounted) return;
+      await _load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Код приглашения обновлён')),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Не удалось обновить код приглашения')),
+      );
+    }
   }
 
   Future<void> _showPlanDetails(String title, String detail) =>
@@ -462,7 +497,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
               _OfferBanner(
                 icon: Icons.person_add_alt_1_rounded,
                 title: 'Приведи друга и получи 3 дня бесплатно!',
-                detail: 'Начислим бонус после первой успешной оплаты друга.',
+                detail: 'Бонус за оплату другом тарифа на месяц или дольше.',
                 action: 'Код приглашения',
                 onPressed: _showReferral,
               ),

@@ -27,9 +27,10 @@ const (
 
 // Info is the read model returned by "GET /subscription".
 type Info struct {
-	Status      Status
-	ActiveUntil *time.Time
-	TrialEndsAt *time.Time
+	ReferralCode string
+	Status       Status
+	ActiveUntil  *time.Time
+	TrialEndsAt  *time.Time
 	// Source: trial | paid | admin | ""
 	Source string
 	// PlanCode last paid/assigned plan (personal_basic | personal_pro | business).

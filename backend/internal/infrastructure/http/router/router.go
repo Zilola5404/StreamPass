@@ -112,6 +112,7 @@ func New(d Deps) http.Handler {
 		mux.Handle(v1("POST /payments/telegram/create"), authMW(http.HandlerFunc(d.Payments.CreateTelegramPayment)))
 	}
 	mux.Handle(v1("GET /subscription"), authMW(http.HandlerFunc(d.Billing.GetSubscription)))
+	mux.Handle(v1("POST /subscription/referral/rotate"), authMW(http.HandlerFunc(d.Billing.RotateReferralCode)))
 	mux.Handle(v1("POST /subscription/cancel"), authMW(http.HandlerFunc(d.Billing.CancelSubscription)))
 	mux.Handle(v1("GET /exclusions"), authMW(http.HandlerFunc(d.Exclusion.List)))
 	mux.Handle(v1("PUT /exclusions"), authMW(http.HandlerFunc(d.Exclusion.Replace)))

@@ -425,8 +425,21 @@ func (s *Service) GetSubscription(ctx context.Context, userID user.ID) (subscrip
 	})
 	if u.IsBanned() {
 		info.AccessAllowed = false
+	} else {
+		info.ReferralCode = u.ReferralCode
 	}
 	return info, nil
+}
+
+func (s *Service) RotateReferralCode(ctx context.Context, userID user.ID) (string, error) {
+	u, err := s.users.FindByID(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	if u.IsBanned() {
+		return "", apperrors.New(apperrors.CodeForbidden, "account is blocked")
+	}
+	return s.users.RotateReferralCode(ctx, userID)
 }
 
 // ListPayments implements "GET /payments" history (E06).
