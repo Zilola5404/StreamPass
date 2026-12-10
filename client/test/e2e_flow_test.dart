@@ -100,12 +100,16 @@ void main() {
     await tester.pumpWidget(StreamPassApp(authService: auth, api: api));
     await pumpFrames(tester);
 
-    await tester.tap(find.textContaining('Зарегистрироваться'));
+    final registerLink = find.textContaining('Зарегистрироваться');
+    await tester.ensureVisible(registerLink);
+    await tester.tap(registerLink);
     await pumpFrames(tester);
 
     await tester.enterText(find.byType(TextField).at(0), 'new@example.com');
     await tester.enterText(find.byType(TextField).at(1), 'password');
-    await tester.tap(find.text('Создать аккаунт'));
+    final submitRegistration = find.text('Создать аккаунт');
+    await tester.ensureVisible(submitRegistration);
+    await tester.tap(submitRegistration);
     await pumpFrames(tester);
 
     expect(backend.registerCalls, 1);

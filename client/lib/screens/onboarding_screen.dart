@@ -36,8 +36,11 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     });
 
     final result = _isRegisterMode
-        ? await widget.authService.register(_emailCtrl.text.trim(), _passCtrl.text, referralCode: _referralCtrl.text.trim())
-        : await widget.authService.login(_emailCtrl.text.trim(), _passCtrl.text);
+        ? await widget.authService.register(
+            _emailCtrl.text.trim(), _passCtrl.text,
+            referralCode: _referralCtrl.text.trim())
+        : await widget.authService
+            .login(_emailCtrl.text.trim(), _passCtrl.text);
 
     if (!mounted) return;
     if (result.success) {
@@ -67,7 +70,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       }
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
-          builder: (_) => MainShell(api: widget.api, authService: widget.authService),
+          builder: (_) =>
+              MainShell(api: widget.api, authService: widget.authService),
         ),
       );
     } else {
@@ -91,152 +95,179 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     return Scaffold(
       backgroundColor: AppColors.bg,
       body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 440),
-            child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 28),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Spacer(),
-              // Signature moment: same gradient language as the connect orb,
-              // so the very first screen already teaches the visual identity.
-              ShaderMask(
-                shaderCallback: (bounds) =>
-                    AppColors.orbGradient.createShader(bounds),
-                child: Text(
-                  'StreamPass',
-                  style: Theme.of(context)
-                      .textTheme
-                      .displayLarge
-                      ?.copyWith(color: Colors.white),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'Автоматически выбирает самый надёжный маршрут\n'
-                'для каждого соединения.',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-              const SizedBox(height: 40),
-              TextField(
-                controller: _emailCtrl,
-                keyboardType: TextInputType.emailAddress,
-                style: const TextStyle(color: AppColors.textPrimary),
-                decoration: const InputDecoration(hintText: 'Email'),
-              ),
-              const SizedBox(height: 12),
-              PasswordField(
-                controller: _passCtrl,
-                hintText: 'Пароль',
-                textInputAction: TextInputAction.done,
-                onSubmitted: (_) {
-                  if (!_loading) _submit();
-                },
-              ),
-              if (_isRegisterMode) ...[
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _referralCtrl,
-                  autocorrect: false,
-                  maxLength: 8,
-                  decoration: const InputDecoration(
-                    labelText: 'Код приглашения (необязательно)',
-                    counterText: '',
-                  ),
-                ),
-              ],
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppColors.danger.withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: AppColors.danger.withOpacity(0.35)),
-                  ),
-                  child: Text(
-                    _error!,
-                    style: const TextStyle(color: AppColors.danger, fontSize: 13),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: _loading ? null : _submit,
-                  child: _loading
-                      ? const SizedBox(
-                          height: 20,
-                          width: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: AppColors.bg,
-                          ),
-                        )
-                      : Text(_isRegisterMode ? 'Создать аккаунт' : 'Войти'),
-                ),
-              ),
-              const SizedBox(height: 16),
-              if (!_isRegisterMode)
-                Center(
-                  child: TextButton(
-                    onPressed: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => ForgotPasswordScreen(authService: widget.authService),
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                    maxWidth: 440, minHeight: constraints.maxHeight),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Signature moment: same gradient language as the connect orb,
+                      // so the very first screen already teaches the visual identity.
+                      ShaderMask(
+                        shaderCallback: (bounds) =>
+                            AppColors.orbGradient.createShader(bounds),
+                        child: Text(
+                          'StreamPass',
+                          style: Theme.of(context)
+                              .textTheme
+                              .displayLarge
+                              ?.copyWith(color: Colors.white),
                         ),
-                      );
-                    },
-                    child: const Text(
-                      'Забыли пароль?',
-                      style: TextStyle(color: AppColors.textSecondary),
-                    ),
-                  ),
-                ),
-              Center(
-                child: TextButton(
-                  onPressed: _loading ? null : () =>
-                      setState(() => _isRegisterMode = !_isRegisterMode),
-                  child: Text(
-                    _isRegisterMode
-                        ? 'Уже есть аккаунт? Войти'
-                        : 'Нет аккаунта? Зарегистрироваться',
-                    style: const TextStyle(color: AppColors.textSecondary),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Открывайте зарубежные сайты через сервер StreamPass. '
+                        'В автоматическом режиме местный трафик может идти напрямую.',
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        '3 дня бесплатно при регистрации',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      if (Theme.of(context).platform ==
+                          TargetPlatform.android) ...[
+                        const SizedBox(height: 8),
+                        const Text(
+                          'При первом подключении Android запросит разрешение VPN для маршрутизации трафика.',
+                          style: TextStyle(color: AppColors.textSecondary),
+                        ),
+                      ],
+                      const SizedBox(height: 24),
+                      TextField(
+                        controller: _emailCtrl,
+                        keyboardType: TextInputType.emailAddress,
+                        style: const TextStyle(color: AppColors.textPrimary),
+                        decoration: const InputDecoration(hintText: 'Email'),
+                      ),
+                      const SizedBox(height: 12),
+                      PasswordField(
+                        controller: _passCtrl,
+                        hintText: 'Пароль',
+                        textInputAction: TextInputAction.done,
+                        onSubmitted: (_) {
+                          if (!_loading) _submit();
+                        },
+                      ),
+                      if (_isRegisterMode) ...[
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _referralCtrl,
+                          autocorrect: false,
+                          maxLength: 8,
+                          decoration: const InputDecoration(
+                            labelText: 'Код приглашения (необязательно)',
+                            counterText: '',
+                          ),
+                        ),
+                      ],
+                      if (_error != null) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppColors.danger.withOpacity(0.12),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                                color: AppColors.danger.withOpacity(0.35)),
+                          ),
+                          child: Text(
+                            _error!,
+                            style: const TextStyle(
+                                color: AppColors.danger, fontSize: 13),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 20),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton(
+                          onPressed: _loading ? null : _submit,
+                          child: _loading
+                              ? const SizedBox(
+                                  height: 20,
+                                  width: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: AppColors.bg,
+                                  ),
+                                )
+                              : Text(_isRegisterMode
+                                  ? 'Создать аккаунт'
+                                  : 'Войти'),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      if (!_isRegisterMode)
+                        Center(
+                          child: TextButton(
+                            onPressed: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => ForgotPasswordScreen(
+                                      authService: widget.authService),
+                                ),
+                              );
+                            },
+                            child: const Text(
+                              'Забыли пароль?',
+                              style: TextStyle(color: AppColors.textSecondary),
+                            ),
+                          ),
+                        ),
+                      Center(
+                        child: TextButton(
+                          onPressed: _loading
+                              ? null
+                              : () => setState(
+                                  () => _isRegisterMode = !_isRegisterMode),
+                          child: Text(
+                            _isRegisterMode
+                                ? 'Уже есть аккаунт? Войти'
+                                : 'Нет аккаунта? Зарегистрироваться',
+                            style:
+                                const TextStyle(color: AppColors.textSecondary),
+                          ),
+                        ),
+                      ),
+                      if (_isRegisterMode) ...[
+                        const SizedBox(height: 8),
+                        _LegalAcceptLine(
+                          onTerms: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => LegalDocumentScreen.terms(),
+                              ),
+                            );
+                          },
+                          onPrivacy: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => LegalDocumentScreen.privacy(),
+                              ),
+                            );
+                          },
+                          onRefund: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => LegalDocumentScreen.refund(),
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               ),
-              if (_isRegisterMode) ...[
-                const SizedBox(height: 8),
-                _LegalAcceptLine(
-                  onTerms: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => LegalDocumentScreen.terms(),
-                      ),
-                    );
-                  },
-                  onPrivacy: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => LegalDocumentScreen.privacy(),
-                      ),
-                    );
-                  },
-                  onRefund: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => LegalDocumentScreen.refund(),
-                      ),
-                    );
-                  },
-                ),
-              ],
-              const Spacer(flex: 2),
-            ],
-          ),
             ),
           ),
         ),

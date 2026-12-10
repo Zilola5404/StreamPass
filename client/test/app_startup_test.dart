@@ -52,5 +52,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
 
     expect(find.text('Войти'), findsOneWidget);
+    expect(find.text('3 дня бесплатно при регистрации'), findsOneWidget);
+    expect(find.textContaining('Android запросит разрешение VPN'), findsOneWidget);
   });
 }

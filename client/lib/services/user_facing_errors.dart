@@ -17,7 +17,7 @@ class UserFacingErrors {
       'Сервер временно недоступен. Попробуйте позже.';
   static const noInternet = 'Нет подключения к интернету';
   static const connectFailed = 'Не удалось подключиться';
-  static const permissionDenied = 'Нужно разрешение на VPN-соединение';
+  static const permissionDenied = 'Разрешите VPN в системном окне при следующем подключении.';
   static const sessionExpired = 'Сессия истекла. Войдите снова';
 
   /// Map any raw error / VpnEvent message to a short user string.
