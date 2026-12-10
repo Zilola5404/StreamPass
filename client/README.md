@@ -30,7 +30,7 @@ cp streampasscore.aar ../android/app/libs/
    keytool -genkey -v -keystore android/upload-keystore.jks -keyalg RSA -keysize 2048 -validity 10000 -alias streampass
    ```
 3. Заполните пароли в `key.properties` (файл в `.gitignore`)
-4. `flutter build apk --release` подпишет production-ключом; без `key.properties` — debug (с предупреждением в логе Gradle).
+4. `flutter build apk --release` подписывает APK настроенным ключом. Если файла или реквизитов нет, сборка завершается ошибкой. Для локальной проверки используйте `flutter build apk --debug`.
 
 ## Основные экраны
 

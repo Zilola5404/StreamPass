@@ -5,14 +5,33 @@ plugins {
 }
 
 import java.util.Properties
-import java.io.FileInputStream
 
 // Release signing (BL-013): prefer key.properties next to this module's android/ folder.
 // Never commit key.properties / *.jks / *.keystore (see android/.gitignore).
 val keystorePropertiesFile = rootProject.file("key.properties")
 val keystoreProperties = Properties()
 if (keystorePropertiesFile.exists()) {
-    keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+    keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+}
+val releaseStore = keystoreProperties.getProperty("storeFile")
+    ?.takeIf { it.isNotBlank() }
+    ?.let { rootProject.file(it) }
+val releaseSigningReady = releaseStore?.isFile == true &&
+    listOf("storePassword", "keyAlias", "keyPassword")
+        .all { !keystoreProperties.getProperty(it).isNullOrBlank() }
+
+val requireReleaseKeystore = tasks.register("requireReleaseKeystore") {
+    doLast {
+        if (!releaseSigningReady) {
+            throw GradleException(
+                "Android release requires android/key.properties and a valid keystore file. " +
+                    "See android/key.properties.example. Use a debug build for local testing.",
+            )
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(requireReleaseKeystore)
 }
 
 android {
@@ -35,26 +54,16 @@ android {
 
     signingConfigs {
         create("release") {
-            val storePath = keystoreProperties["storeFile"] as String?
-            if (!storePath.isNullOrBlank()) {
-                storeFile = rootProject.file(storePath)
-                storePassword = keystoreProperties["storePassword"] as String?
-                keyAlias = keystoreProperties["keyAlias"] as String?
-                keyPassword = keystoreProperties["keyPassword"] as String?
-            }
+            storeFile = releaseStore
+            storePassword = keystoreProperties.getProperty("storePassword")
+            keyAlias = keystoreProperties.getProperty("keyAlias")
+            keyPassword = keystoreProperties.getProperty("keyPassword")
         }
     }
 
     buildTypes {
         release {
-            val releaseSigning = signingConfigs.getByName("release")
-            signingConfig = if (releaseSigning.storeFile != null && releaseSigning.storeFile!!.exists()) {
-                releaseSigning
-            } else {
-                // Local/CI without keystore: still produce an installable APK (debug keys).
-                println("WARNING: key.properties / keystore missing — release APK signed with debug keys (BL-013)")
-                signingConfigs.getByName("debug")
-            }
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
