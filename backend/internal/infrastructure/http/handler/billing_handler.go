@@ -2,6 +2,8 @@ package handler
 
 import (
 	"crypto/subtle"
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 
@@ -97,7 +99,10 @@ func (h *BillingHandler) CreatePayment(w http.ResponseWriter, r *http.Request) {
 
 	var req createPaymentRequest
 	// Empty body is fine — defaults to first plan.
-	_ = httpx.DecodeJSON(r, &req)
+	if err := httpx.DecodeJSON(r, &req); err != nil && !errors.Is(err, io.EOF) {
+		httpx.WriteError(w, err)
+		return
+	}
 
 	planCode := req.PlanCode
 	url, err := h.svc.CreatePaymentForOrder(r.Context(), userID, planCode, req.OrderID)

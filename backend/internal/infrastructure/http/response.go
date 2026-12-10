@@ -7,6 +7,7 @@ package http
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 
 	apperrors "streampass/shared/errors"
@@ -90,6 +91,8 @@ func statusForCode(code apperrors.Code) int {
 	switch code {
 	case apperrors.CodeInvalidInput, apperrors.CodeRuleSetInvalid:
 		return http.StatusBadRequest
+	case apperrors.CodeBodyTooLarge:
+		return http.StatusRequestEntityTooLarge
 	case apperrors.CodeUnauthorized, apperrors.CodeInvalidCredentials,
 		apperrors.CodeTokenExpired, apperrors.CodeTokenInvalid, apperrors.CodeTokenRevoked:
 		return http.StatusUnauthorized
@@ -116,8 +119,20 @@ func statusForCode(code apperrors.Code) int {
 // well-formed AppError on any failure so the handler doesn't need its own
 // error-mapping branch.
 func decodeJSON(r *http.Request, dst any) error {
-	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
-		return apperrors.Wrap(apperrors.CodeInvalidInput, "malformed request body", err)
+	decoder := json.NewDecoder(r.Body)
+	err := decoder.Decode(dst)
+	if err == nil {
+		err = decoder.Decode(new(json.RawMessage))
+		if err == io.EOF {
+			return nil
+		}
+		if err == nil {
+			err = errors.New("expected a single JSON value")
+		}
 	}
-	return nil
+	var overflow *http.MaxBytesError
+	if errors.As(err, &overflow) {
+		return apperrors.New(apperrors.CodeBodyTooLarge, "request body too large")
+	}
+	return apperrors.Wrap(apperrors.CodeInvalidInput, "malformed request body", err)
 }

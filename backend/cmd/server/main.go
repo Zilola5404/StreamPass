@@ -110,6 +110,9 @@ func run() error {
 		Addr:              ":" + intToStr(cfg.IntOr("server.http_port", 8080)),
 		Handler:           router.New(deps),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      45 * time.Second,
+		IdleTimeout:       90 * time.Second,
 	}
 
 	return serveWithGracefulShutdown(ctx, srv, log)

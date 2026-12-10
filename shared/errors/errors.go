@@ -24,6 +24,7 @@ const (
 	CodeUnavailable   Code = "UNAVAILABLE"
 	CodeTimeout       Code = "TIMEOUT"
 	CodeConflict      Code = "CONFLICT"
+	CodeBodyTooLarge  Code = "BODY_TOO_LARGE"
 
 	// Auth
 	CodeInvalidCredentials Code = "AUTH_INVALID_CREDENTIALS"

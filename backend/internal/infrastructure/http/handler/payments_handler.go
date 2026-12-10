@@ -2,7 +2,7 @@ package handler
 
 import (
 	"crypto/subtle"
-	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 
@@ -26,7 +26,6 @@ func NewPaymentsHandler(svc *paymentssvc.Service, webhookSecret string) *Payment
 
 // HandleTelegramWebhook handles POST /payments/telegram/webhook.
 func (h *PaymentsHandler) HandleTelegramWebhook(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	{
 		got := r.Header.Get("X-Telegram-Bot-Api-Secret-Token")
 		if h.webhookSecret == "" || subtle.ConstantTimeCompare([]byte(got), []byte(h.webhookSecret)) != 1 {
@@ -34,14 +33,9 @@ func (h *PaymentsHandler) HandleTelegramWebhook(w http.ResponseWriter, r *http.R
 			return
 		}
 	}
-	raw, err := io.ReadAll(r.Body)
-	if err != nil {
-		httpx.WriteError(w, apperrors.New(apperrors.CodeInvalidInput, "failed to read body"))
-		return
-	}
 	var upd tg.Update
-	if err := json.Unmarshal(raw, &upd); err != nil {
-		httpx.WriteError(w, apperrors.New(apperrors.CodeInvalidInput, "invalid telegram update"))
+	if err := httpx.DecodeJSON(r, &upd); err != nil {
+		httpx.WriteError(w, err)
 		return
 	}
 	if err := h.svc.HandleTelegramUpdate(r.Context(), upd); err != nil {
@@ -67,7 +61,10 @@ func (h *PaymentsHandler) CreateTelegramPayment(w http.ResponseWriter, r *http.R
 		return
 	}
 	var req telegramCreateRequest
-	_ = httpx.DecodeJSON(r, &req)
+	if err := httpx.DecodeJSON(r, &req); err != nil && !errors.Is(err, io.EOF) {
+		httpx.WriteError(w, err)
+		return
+	}
 	if req.Tariff == "" {
 		req.Tariff = "month" // Stars period SKU (Telegram catalog), not MVP card plan code
 	}

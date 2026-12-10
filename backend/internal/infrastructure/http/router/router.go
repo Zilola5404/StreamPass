@@ -136,5 +136,6 @@ func New(d Deps) http.Handler {
 		metrics.Middleware,
 		middleware.Recover(d.Log),
 		middleware.Logging(d.Log),
+		middleware.LimitBody(1<<20),
 	)(mux)
 }
