@@ -1,0 +1,17 @@
+groups:
+  - name: streampass-availability
+    rules:
+      - alert: StreamPassBackendUnreachable
+        expr: up{job="streampass-backend"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: StreamPass backend metrics are unreachable
+      - alert: StreamPassBackendNotReady
+        expr: streampass_ready{job="streampass-backend"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: StreamPass backend cannot reach PostgreSQL or Redis

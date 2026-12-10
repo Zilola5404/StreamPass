@@ -1,7 +1,14 @@
+x-log-rotation: &log-rotation
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    logging: *log-rotation
     environment:
       POSTGRES_DB: ${DB_NAME:-streampass}
       POSTGRES_USER: ${DB_USER:-streampass}
@@ -17,6 +24,7 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    logging: *log-rotation
     command:
       - redis-server
       - --requirepass
@@ -40,6 +48,13 @@ services:
       context: .
       dockerfile: backend/Dockerfile
     restart: unless-stopped
+    logging: *log-rotation
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/ready"]
+      interval: 15s
+      timeout: 4s
+      retries: 3
+      start_period: 30s
     depends_on:
       postgres:
         condition: service_healthy
@@ -83,6 +98,7 @@ services:
       context: .
       dockerfile: backend/cmd/healthmonitor/Dockerfile
     restart: unless-stopped
+    logging: *log-rotation
     depends_on:
       - backend
     environment:
@@ -100,6 +116,12 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    logging: *log-rotation
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/health"]
+      interval: 15s
+      timeout: 4s
+      retries: 3
     depends_on:
       - backend
     ports:
@@ -116,6 +138,7 @@ services:
   prometheus:
     image: prom/prometheus:v2.54.1
     restart: unless-stopped
+    logging: *log-rotation
     depends_on:
       - backend
     command:
@@ -124,13 +147,29 @@ services:
       - --web.enable-lifecycle
     volumes:
       - ./infrastructure/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infrastructure/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus_data:/prometheus
     ports:
       - "127.0.0.1:9090:9090"
 
+  alertmanager:
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    restart: unless-stopped
+    logging: *log-rotation
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --cluster.listen-address=
+    volumes:
+      - ./infrastructure/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager
+    ports:
+      - "127.0.0.1:9093:9093"
+
   node-exporter:
     image: prom/node-exporter:v1.8.2
     restart: unless-stopped
+    logging: *log-rotation
     pid: host
     volumes:
       - /proc:/host/proc:ro
@@ -145,6 +184,7 @@ services:
   grafana:
     image: grafana/grafana:11.1.5
     restart: unless-stopped
+    logging: *log-rotation
     depends_on:
       - prometheus
     environment:
@@ -173,4 +213,5 @@ volumes:
   caddy_data:
   caddy_config:
   prometheus_data:
+  alertmanager_data:
   grafana_data:

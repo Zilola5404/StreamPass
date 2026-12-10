@@ -36,7 +36,7 @@ func Logging(log *logger.Logger) func(http.Handler) http.Handler {
 
 			log.Info(r.Context(), "http_request",
 				slog.String("method", r.Method),
-				slog.String("path", r.URL.Path),
+				slog.String("route", r.Pattern),
 				slog.Int("status", rec.status),
 				slog.Duration("duration", time.Since(start)),
 			)
@@ -52,7 +52,7 @@ func Recover(log *logger.Logger) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer func() {
 				if rec := recover(); rec != nil {
-					log.Error(r.Context(), panicError{rec}, slog.String("path", r.URL.Path))
+					log.Error(r.Context(), panicError{rec}, slog.String("route", r.Pattern))
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(http.StatusInternalServerError)
 					_, _ = w.Write([]byte(`{"error":{"code":"INTERNAL","message":"internal error"}}`))

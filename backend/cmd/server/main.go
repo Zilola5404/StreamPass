@@ -276,7 +276,7 @@ func buildDeps(ctx context.Context, cfg *config.Config, db *sql.DB, redis *redis
 		Billing:         billingHandler,
 		Payments:        paymentsHandler,
 		Exclusion:       handler.NewExclusionHandler(exclusionService),
-		Health:          handler.NewHealthHandler(),
+		Health:          handler.NewHealthHandler(db.PingContext, redis.Ping),
 		Admin:           handler.NewAdminHandler(adminUserService),
 		Diag:            handler.NewDiagHandler(diagService),
 		TokenVerifier:   tokens,

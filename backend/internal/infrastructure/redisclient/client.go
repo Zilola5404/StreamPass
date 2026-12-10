@@ -75,12 +75,49 @@ func (c *Client) getConn(ctx context.Context) (*conn, error) {
 	cn := &conn{nc: nc, r: bufio.NewReader(nc)}
 
 	if c.password != "" {
+		deadline := time.Now().Add(c.dialTO)
+		if sooner, ok := ctx.Deadline(); ok && sooner.Before(deadline) {
+			deadline = sooner
+		}
+		if err := nc.SetDeadline(deadline); err != nil {
+			c.discard(cn)
+			return nil, err
+		}
 		if _, err := cn.do("AUTH", c.password); err != nil {
 			nc.Close()
 			return nil, apperrors.Wrap(apperrors.CodeUnavailable, "redis auth failed", err)
 		}
+		if err := nc.SetDeadline(time.Time{}); err != nil {
+			c.discard(cn)
+			return nil, err
+		}
 	}
 	return cn, nil
+}
+
+func (c *Client) Ping(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, c.dialTO)
+	defer cancel()
+	cn, err := c.getConn(ctx)
+	if err != nil {
+		return err
+	}
+	deadline, _ := ctx.Deadline()
+	if err := cn.nc.SetDeadline(deadline); err != nil {
+		c.discard(cn)
+		return err
+	}
+	reply, err := cn.do("PING")
+	if err != nil || reply.str != "PONG" {
+		c.discard(cn)
+		return apperrors.Wrap(apperrors.CodeUnavailable, "redis did not reply to PING", err)
+	}
+	if err := cn.nc.SetDeadline(time.Time{}); err != nil {
+		c.discard(cn)
+		return err
+	}
+	c.release(cn)
+	return nil
 }
 
 func (c *Client) release(cn *conn) {

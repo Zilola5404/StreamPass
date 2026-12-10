@@ -1,3 +1,7 @@
+http://:8081 {
+	respond /health 200
+}
+
 194-150-220-106.nip.io {
 	header {
 		Strict-Transport-Security "max-age=31536000"
@@ -31,11 +35,8 @@
 	}
 	redir /pay /pay/
 
-	# Metrics stay on the Docker network (Prometheus → backend:8080), not public.
-	handle /metrics {
-		respond 404
-	}
-	handle /api/v1/metrics {
+	@internal_checks path /metrics /api/v1/metrics /ready /api/v1/ready
+	handle @internal_checks {
 		respond 404
 	}
 

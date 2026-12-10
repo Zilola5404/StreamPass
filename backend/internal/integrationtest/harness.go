@@ -299,7 +299,7 @@ func newTestHandler(t *testing.T, db *sql.DB, access *relaysvc.Access) (http.Han
 		Config:          handler.NewConfigHandler(configsvcpkg.NewService(appConfigRepo, configsvcpkg.SystemClock{}, log)),
 		Billing:         handler.NewBillingHandler(billingService, ""),
 		Exclusion:       handler.NewExclusionHandler(exclusionsvc.NewService(exclusionRepo, log)),
-		Health:          handler.NewHealthHandler(),
+		Health:          handler.NewHealthHandler(db.PingContext, func(context.Context) error { return nil }),
 		Admin:           handler.NewAdminHandler(adminUserService),
 		Diag:            handler.NewDiagHandler(diagsvc.NewService(diagRepo, diagsvc.SystemClock{}, log)),
 		TokenVerifier:   tokens,

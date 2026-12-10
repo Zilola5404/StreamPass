@@ -74,8 +74,14 @@ func New(d Deps) http.Handler {
 	// share one handler, so there's nothing to keep in sync.
 	mux.HandleFunc("GET /health", d.Health.Check)
 	mux.HandleFunc(v1("GET /health"), d.Health.Check)
-	mux.HandleFunc("GET /metrics", metrics.Handler)
-	mux.HandleFunc(v1("GET /metrics"), metrics.Handler)
+	mux.HandleFunc("GET /ready", d.Health.Ready)
+	mux.HandleFunc(v1("GET /ready"), d.Health.Ready)
+	metricsHandler := func(w http.ResponseWriter, r *http.Request) {
+		metrics.Handler(w, r)
+		d.Health.WriteReadinessMetric(w, r)
+	}
+	mux.HandleFunc("GET /metrics", metricsHandler)
+	mux.HandleFunc(v1("GET /metrics"), metricsHandler)
 	mux.HandleFunc(v1("GET /rules"), d.Rule.GetLatest)
 	mux.HandleFunc(v1("GET /config"), d.Config.GetLatest)
 	mux.HandleFunc(v1("GET /regions"), d.Relay.ListRegions)
