@@ -2,7 +2,7 @@
 // endpoints (BL-032). No external k6/vegeta binary required.
 //
 // Usage:
-//   go run ./scripts/loadtest -base https://212-43-156-33.nip.io -duration 15s -rps 40
+//   go run ./scripts/loadtest -base http://127.0.0.1:8080 -duration 15s -rps 40
 //   go run ./scripts/loadtest -base http://127.0.0.1:8080 -email u@x -password secret
 package main
 
@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -37,7 +38,7 @@ type sample struct {
 }
 
 func main() {
-	base := flag.String("base", "https://212-43-156-33.nip.io", "API host (no /api/v1 suffix)")
+	base := flag.String("base", "", "explicit API host without /api/v1 suffix (required)")
 	duration := flag.Duration("duration", 15*time.Second, "test duration")
 	rps := flag.Int("rps", 30, "target aggregate requests per second")
 	email := flag.String("email", "", "optional login for authenticated scenarios")
@@ -46,6 +47,16 @@ func main() {
 	flag.Parse()
 
 	baseURL := strings.TrimRight(*base, "/")
+	target, err := url.Parse(baseURL)
+	if err != nil || target.Host == "" || (target.Scheme != "http" && target.Scheme != "https") ||
+		target.User != nil || target.Path != "" || target.RawQuery != "" || target.Fragment != "" {
+		fmt.Fprintln(os.Stderr, "set -base to the intended HTTP(S) test environment")
+		os.Exit(1)
+	}
+	if *rps <= 0 || *duration <= 0 {
+		fmt.Fprintln(os.Stderr, "duration and rps must both be positive")
+		os.Exit(1)
+	}
 	client := &http.Client{Timeout: 10 * time.Second}
 
 	token := ""

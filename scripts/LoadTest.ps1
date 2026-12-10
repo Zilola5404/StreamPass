@@ -1,11 +1,10 @@
 # StreamPass Load Test (BL-032)
 # Usage:
-#   .\scripts\LoadTest.ps1
-#   .\scripts\LoadTest.ps1 -BaseUrl https://212-43-156-33.nip.io -Duration 20s -Rps 40
-#   .\scripts\LoadTest.ps1 -Email user@example.com -Password secret
+#   .\scripts\LoadTest.ps1 -BaseUrl http://127.0.0.1:8080 -Duration 20s -Rps 40
 
 param(
-    [string]$BaseUrl = "https://212-43-156-33.nip.io",
+    [Parameter(Mandatory = $true)]
+    [string]$BaseUrl,
     [string]$Duration = "15s",
     [int]$Rps = 30,
     [string]$Email = "",

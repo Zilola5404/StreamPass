@@ -59,13 +59,14 @@
 | GET /api/v1/regions | p99 < 500ms | ✅ p99 ≈ 112ms |
 
 **Tools:**
-- Built-in Go runner (no extra install): `go run ./scripts/loadtest` or `.\scripts\LoadTest.ps1`
-- Optional k6: `k6 run scripts/loadtest/k6-public.js`
+- Built-in Go runner: `go run ./scripts/loadtest -base http://127.0.0.1:8080`
+- Optional k6: `k6 run -e BASE=http://127.0.0.1:8080 scripts/loadtest/k6-public.js`
 
 ```powershell
-.\scripts\LoadTest.ps1 -BaseUrl https://212-43-156-33.nip.io -Duration 15s -Rps 30
-.\scripts\LoadTest.ps1 -Email user@example.com -Password secret   # adds /servers + /subscription
+.\scripts\LoadTest.ps1 -BaseUrl http://127.0.0.1:8080 -Duration 15s -Rps 30
 ```
+
+Для Go-интеграционного сценария укажите `STREAMPASS_LOADTEST=1`, явный `STREAMPASS_BASE_URL` и тег `loadtest`: `go test -tags loadtest ./backend/internal/loadtest`.
 
 ---
 

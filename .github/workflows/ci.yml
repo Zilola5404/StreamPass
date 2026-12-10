@@ -32,13 +32,36 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: go test
+      - name: Check Go formatting
         env:
-          STREAMPASS_LOADTEST: '0'
-        run: go test ./... -count=1 -timeout 15m
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          base=$(git rev-parse HEAD^)
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            base="$BASE_SHA"
+          fi
+          unformatted=$(git diff --name-only -z --diff-filter=ACMR "$base" HEAD -- \
+            'backend/*.go' 'shared/*.go' 'client/go_core/*.go' 'scripts/*.go' | xargs -0 -r gofmt -l)
+          if [[ -n "$unformatted" ]]; then
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: Test backend with the race detector
+        run: go test -race ./... -count=1 -timeout 15m
+      - name: Test TCP underlay
+        working-directory: scripts/tcpunderlay
+        run: go test -race ./...
+      - name: go vet
+        run: go vet ./...
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.11.4
+          args: --enable-only=govet,ineffassign --timeout=5m
       - name: go build server
         run: go build -o /tmp/streampass-server ./backend/cmd/server
       - name: Scan backend dependencies
@@ -54,10 +77,28 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: client/go_core/go.mod
-      - name: go test go_core
-        run: go test ./...
+      - name: Test Go core with the race detector
+        run: go test -race -tags with_gvisor ./...
+      - name: Vet Go core
+        run: go vet -tags with_gvisor ./...
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          version: v2.11.4
+          working-directory: client/go_core
+          args: --enable-only=govet,ineffassign --build-tags with_gvisor --timeout=5m
       - name: Scan Go client dependencies
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -tags with_gvisor ./...
+        run: |
+          packages=$(go list -tags with_gvisor -deps ./...)
+          if grep -Eq '^github\.com/apernet/hysteria/core/v2/server(/|$)' <<<"$packages"; then
+            echo 'Unexpected Hysteria server dependency in client Go core'
+            exit 1
+          fi
+          report=$(mktemp)
+          go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -tags with_gvisor -format json ./... > "$report"
+          # GO-2026-5288 affects the server's optional QUIC sniffing.
+          jq -s -e '[.[] | .finding? | select(.trace[0].function != null) |
+            .osv | select(. != "GO-2026-5288")] | unique | if length == 0 then true else
+            error("Reachable Go vulnerabilities: " + join(", ")) end' "$report"
 
   client-flutter:
     runs-on: ubuntu-latest
@@ -69,6 +110,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.44.7'
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
       - run: flutter test

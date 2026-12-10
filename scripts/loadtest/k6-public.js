@@ -1,8 +1,7 @@
 // k6 script for StreamPass public API (BL-032, optional).
 // Requires k6: https://k6.io
 //
-//   k6 run scripts/loadtest/k6-public.js
-//   k6 run -e BASE=https://212-43-156-33.nip.io scripts/loadtest/k6-public.js
+//   k6 run -e BASE=http://127.0.0.1:8080 scripts/loadtest/k6-public.js
 
 import http from 'k6/http';
 import { check, sleep } from 'k6';
@@ -16,7 +15,10 @@ export const options = {
   },
 };
 
-const BASE = __ENV.BASE || 'https://212-43-156-33.nip.io';
+const BASE = (__ENV.BASE || '').replace(/\/+$/, '');
+if (!/^https?:\/\/[^/]+$/.test(BASE)) {
+  throw new Error('Set BASE to the intended HTTP(S) test environment');
+}
 
 export default function () {
   const paths = ['/health', '/api/v1/rules', '/api/v1/config', '/api/v1/regions'];
