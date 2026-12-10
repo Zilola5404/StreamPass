@@ -10,7 +10,6 @@ import (
 type PaymentRepository interface {
 	FindByProviderID(ctx context.Context, providerID string) (*Payment, error)
 	FindByID(ctx context.Context, id string) (*Payment, error)
-	FindByTxHash(ctx context.Context, txHash string) (*Payment, error)
 	Create(ctx context.Context, p *Payment) error
 	// Credit atomically settles a pending payment, extends access and updates its order.
 	Credit(ctx context.Context, id, chargeID string, tgUserID *int64, now time.Time) (time.Time, bool, error)

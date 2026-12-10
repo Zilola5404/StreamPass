@@ -92,7 +92,7 @@ func TestTelegramRefundKeepsOtherPurchasedPeriods(t *testing.T) {
 	}
 	log := logger.New("refund-test", "error")
 	bill := billing.NewService(users, store, nil, nil, nil, billing.SystemClock{}, log)
-	bot := payments.NewService(bill, nil, nil, users, store, "", nil, log)
+	bot := payments.NewService(bill, nil, store, nil, log)
 	refund := &telegram.RefundedPayment{
 		Currency: "XTR", TotalAmount: 300, InvoicePayload: subscription.PlanPersonalPro, TelegramPaymentChargeID: "wrong-charge",
 	}

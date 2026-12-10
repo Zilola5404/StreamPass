@@ -42,9 +42,6 @@ func (m *memPayRepo) FindByID(_ context.Context, id string) (*subscription.Payme
 	cp := *p
 	return &cp, nil
 }
-func (m *memPayRepo) FindByTxHash(context.Context, string) (*subscription.Payment, error) {
-	return nil, subscriptionErrNotFound("tx")
-}
 func (m *memPayRepo) Create(_ context.Context, p *subscription.Payment) error {
 	cp := *p
 	m.byID[p.ID] = &cp

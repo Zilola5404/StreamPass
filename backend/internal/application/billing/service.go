@@ -417,7 +417,7 @@ func (s *Service) ActivateByPaymentID(ctx context.Context, paymentID, chargeID s
 	if err != nil {
 		return time.Time{}, err
 	}
-	if payment.Provider != "telegram" && payment.Provider != "usdt" {
+	if payment.Provider != "telegram" {
 		return time.Time{}, apperrors.New(apperrors.CodeInvalidInput, "unexpected payment provider")
 	}
 	until, credited, err := s.payments.Credit(ctx, payment.ID, chargeID, tgUserID, s.clock.Now())

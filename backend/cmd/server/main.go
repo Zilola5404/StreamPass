@@ -298,7 +298,7 @@ func buildDeps(ctx context.Context, cfg *config.Config, db *sql.DB, redis *redis
 	if tgBot.Enabled() && telegramSecret != "" && !strings.HasPrefix(telegramSecret, "${") {
 		billingService.SetTelegramInvoicer(tgProvider)
 		paymentsService := paymentssvc.NewService(
-			billingService, tgBot, tgProvider, userRepo, paymentRepo, "", starsPlans, log,
+			billingService, tgBot, paymentRepo, starsPlans, log,
 		)
 		paymentsHandler = handler.NewPaymentsHandler(paymentsService, telegramSecret)
 	}

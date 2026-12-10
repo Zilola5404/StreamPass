@@ -13,7 +13,7 @@ import (
 	apperrors "streampass/shared/errors"
 )
 
-// PaymentsHandler exposes Telegram webhook + USDT endpoints (TZ 02.3 / BL-040).
+// PaymentsHandler exposes Telegram Stars invoice creation and webhook processing.
 type PaymentsHandler struct {
 	svc           *paymentssvc.Service
 	webhookSecret string
@@ -74,37 +74,4 @@ func (h *PaymentsHandler) CreateTelegramPayment(w http.ResponseWriter, r *http.R
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, telegramCreateResponse{InvoiceLink: link})
-}
-
-// USDTAddress handles GET /payments/usdt/address.
-func (h *PaymentsHandler) USDTAddress(w http.ResponseWriter, r *http.Request) {
-	addr, network, err := h.svc.USDTAddress()
-	if err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]string{
-		"address": addr,
-		"network": network,
-	})
-}
-
-type usdtConfirmRequest struct {
-	TxHash string `json:"tx_hash"`
-	Email  string `json:"email"`
-	Tariff string `json:"tariff"`
-}
-
-// ConfirmUSDT handles POST /payments/usdt/confirm.
-func (h *PaymentsHandler) ConfirmUSDT(w http.ResponseWriter, r *http.Request) {
-	var req usdtConfirmRequest
-	if err := httpx.DecodeJSON(r, &req); err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	if err := h.svc.ConfirmUSDT(r.Context(), req.TxHash, req.Email, req.Tariff); err != nil {
-		httpx.WriteError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

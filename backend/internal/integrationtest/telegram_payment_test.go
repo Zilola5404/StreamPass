@@ -39,7 +39,7 @@ func TestTelegramWebhookCreditsInvoiceOnce(t *testing.T) {
 
 	log := logger.New("telegram-test", "error")
 	service := billing.NewService(users, payments, nil, nil, nil, billing.SystemClock{}, log)
-	webhook := handler.NewPaymentsHandler(paymentsvc.NewService(service, nil, nil, users, payments, "", nil, log), "test-webhook")
+	webhook := handler.NewPaymentsHandler(paymentsvc.NewService(service, nil, payments, nil, log), "test-webhook")
 	send := func(secret string, amount int) int {
 		payload := fmt.Sprintf(`{"message":{"successful_payment":{"currency":"XTR","total_amount":%d,"invoice_payload":"stars-invoice","telegram_payment_charge_id":"stars-charge"}}}`, amount)
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/payments/telegram/webhook", strings.NewReader(payload))

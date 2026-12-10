@@ -119,20 +119,6 @@ func (r *PaymentRepository) FindByID(ctx context.Context, id string) (*subscript
 	return p, nil
 }
 
-// FindByTxHash looks up a payment by blockchain tx hash (USDT idempotency).
-func (r *PaymentRepository) FindByTxHash(ctx context.Context, txHash string) (*subscription.Payment, error) {
-	q := `SELECT ` + paymentSelectCols + ` FROM payments WHERE tx_hash = $1`
-	p, err := scanPayment(r.db.QueryRowContext(ctx, q, txHash))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, apperrors.New(apperrors.CodeNotFound, "payment not found").
-			WithDetails(map[string]any{"tx_hash": txHash})
-	}
-	if err != nil {
-		return nil, apperrors.Wrap(apperrors.CodeInternal, "failed to scan payment row", err)
-	}
-	return p, nil
-}
-
 // Credit serializes payment delivery and extends access using the latest expiry.
 func (r *PaymentRepository) Credit(ctx context.Context, id, chargeID string, tgUserID *int64, now time.Time) (time.Time, bool, error) {
 	tx, err := r.db.BeginTx(ctx, nil)
