@@ -3,35 +3,40 @@
 # Forwards framed TCP datagrams (ports 8443, 24443) → local Hysteria UDP/443.
 #
 # Usage on VPS:
-#   bash scripts/setup-tcp-underlay.sh
-# Or from repo root after copying this tree to the server.
+#   TCP_UNDERLAY_BINARY=/path/to/streampass-tcpunderlay bash scripts/setup-tcp-underlay.sh
 set -euo pipefail
 
 LISTEN="${LISTEN:-:8443,:24443}"
 UDP_TARGET="${UDP_TARGET:-127.0.0.1:443}"
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
-SRC_DIR="$(cd "$(dirname "$0")/tcpunderlay" && pwd)"
+TCP_UNDERLAY_BINARY="${TCP_UNDERLAY_BINARY:?Set TCP_UNDERLAY_BINARY to the prebuilt Linux executable}"
+MAX_CONNECTIONS="${MAX_CONNECTIONS:-256}"
+MAX_CONNECTIONS_PER_IP="${MAX_CONNECTIONS_PER_IP:-32}"
+HYSTERIA_UNIT="${HYSTERIA_UNIT:-hysteria-server.service}"
 
-if ! command -v go >/dev/null 2>&1; then
-  echo "go toolchain required to build tcpunderlay" >&2
+if [[ ! -s "$TCP_UNDERLAY_BINARY" ]]; then
+  echo "Missing TCP underlay executable: $TCP_UNDERLAY_BINARY" >&2
   exit 1
 fi
 
-echo "Building tcpunderlay from ${SRC_DIR}..."
-(cd "$SRC_DIR" && CGO_ENABLED=0 go build -o /tmp/streampass-tcpunderlay .)
-install -m 0755 /tmp/streampass-tcpunderlay "${INSTALL_DIR}/streampass-tcpunderlay"
+install -m 0755 "$TCP_UNDERLAY_BINARY" "${INSTALL_DIR}/streampass-tcpunderlay"
 
 cat > /etc/systemd/system/streampass-tcpunderlay.service <<EOF
 [Unit]
 Description=StreamPass TCP underlay bridge (Hysteria2)
-After=network.target hysteria.service
-Wants=hysteria.service
+After=network.target ${HYSTERIA_UNIT}
+Wants=${HYSTERIA_UNIT}
 
 [Service]
-ExecStart=${INSTALL_DIR}/streampass-tcpunderlay -listen ${LISTEN} -udp ${UDP_TARGET}
+ExecStart="${INSTALL_DIR}/streampass-tcpunderlay" -listen "${LISTEN}" -udp "${UDP_TARGET}" -max-connections ${MAX_CONNECTIONS} -max-per-ip ${MAX_CONNECTIONS_PER_IP}
 Restart=always
 RestartSec=3
-LimitNOFILE=1048576
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+LimitNOFILE=4096
 
 [Install]
 WantedBy=multi-user.target
@@ -42,8 +47,10 @@ systemctl enable streampass-tcpunderlay
 systemctl restart streampass-tcpunderlay
 
 if command -v ufw >/dev/null 2>&1; then
-  ufw allow 8443/tcp || true
-  ufw allow 24443/tcp || true
+  IFS=, read -ra listeners <<< "$LISTEN"
+  for listener in "${listeners[@]}"; do
+    ufw allow "${listener##*:}/tcp"
+  done
 fi
 
 sleep 1
