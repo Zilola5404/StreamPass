@@ -1,6 +1,6 @@
 module streampass/go_core
 
-go 1.25.0
+go 1.26.12
 
 require (
 	github.com/apernet/hysteria/core/v2 v2.6.1

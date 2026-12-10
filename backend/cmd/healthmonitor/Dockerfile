@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM golang:1.22-bookworm AS build
+FROM golang:1.26.12-bookworm AS build
 WORKDIR /src
 
 COPY go.mod go.sum* ./
@@ -9,7 +9,7 @@ COPY vendor-src/ vendor-src/
 
 RUN CGO_ENABLED=0 GOOS=linux go build -o /out/healthmonitor ./backend/cmd/healthmonitor
 
-FROM golang:1.26-bookworm AS relay-probe
+FROM golang:1.26.12-bookworm AS relay-probe
 WORKDIR /workspace/client/go_core
 COPY client/go_core/ ./
 COPY vendor-src/mobile/ /workspace/vendor-src/mobile/
