@@ -294,7 +294,7 @@ func (h *BillingHandler) ListPlans(w http.ResponseWriter, r *http.Request) {
 			PeriodDays:  p.PeriodDays,
 			Currency:    cur,
 			MaxDevices:  p.MaxDevices,
-			MaxUsers:    p.MaxUsers,
+			MaxUsers:    1,
 			Description: p.Description,
 		})
 	}

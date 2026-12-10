@@ -199,6 +199,11 @@ func TestRelay_adminRegisterHealthAndList(t *testing.T) {
 	if status != http.StatusNoContent && status != http.StatusOK {
 		t.Fatalf("health: %d %s", status, raw)
 	}
+	status, raw = getJSON(t, srv, "/api/v1/regions", nil)
+	var regions []map[string]any
+	if status != http.StatusOK || json.Unmarshal(raw, &regions) != nil || len(regions) != 1 || regions[0]["code"] != "nl" {
+		t.Fatalf("public regions must reflect the accessible relay catalog: %d %s", status, raw)
+	}
 
 	status, listRaw := getJSON(t, srv, "/api/v1/servers", map[string]string{
 		"Authorization": "Bearer " + tokens.AccessToken,
@@ -287,9 +292,19 @@ func TestBilling_createPayment(t *testing.T) {
 	}
 	tokens := decodeTokens(t, body)
 
-	status, payBody, raw := postJSON(t, srv, "/api/v1/payments", map[string]any{}, map[string]string{
-		"Authorization": "Bearer " + tokens.AccessToken,
-	})
+	headers := map[string]string{"Authorization": "Bearer " + tokens.AccessToken}
+	status, raw := getJSON(t, srv, "/api/v1/plans", headers)
+	var plans []map[string]any
+	if status != http.StatusOK || json.Unmarshal(raw, &plans) != nil || len(plans) == 0 {
+		t.Fatalf("plans: %d %s", status, raw)
+	}
+	for _, plan := range plans {
+		if plan["max_users"] != float64(1) {
+			t.Fatalf("plan advertises unsupported team seats: %v", plan)
+		}
+	}
+
+	status, payBody, raw := postJSON(t, srv, "/api/v1/payments", map[string]any{}, headers)
 	if status != http.StatusCreated {
 		t.Fatalf("create payment: %d %s %#v", status, raw, payBody)
 	}
@@ -298,7 +313,6 @@ func TestBilling_createPayment(t *testing.T) {
 		t.Fatalf("missing confirmation_url: %#v", payBody)
 	}
 
-	headers := map[string]string{"Authorization": "Bearer " + tokens.AccessToken}
 	orderRequest := map[string]any{"plan_code": "personal_basic", "resume_checkout": true}
 	status, order, _ := postJSON(t, srv, "/api/v1/orders", orderRequest, headers)
 	if status != http.StatusCreated || order["order_id"] == nil {

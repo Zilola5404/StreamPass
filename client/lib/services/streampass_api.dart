@@ -50,7 +50,7 @@ class StreamPassApi {
           .map((item) => RegionInfo.fromJson(item as Map<String, dynamic>))
           .toList();
     } catch (_) {
-      return List<RegionInfo>.from(fallbackRegions);
+      return const [];
     }
   }
 

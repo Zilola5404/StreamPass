@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"sort"
 	"time"
 
 	"streampass/backend/internal/application/billing"
@@ -116,9 +117,35 @@ func (h *RelayHandler) Authenticate(w http.ResponseWriter, r *http.Request) {
 	}{OK: id != "", ID: id})
 }
 
-// ListRegions returns the canonical region catalog (ТЗ Этап 6).
+// ListRegions describes only regions with a selectable relay.
 func (h *RelayHandler) ListRegions(w http.ResponseWriter, r *http.Request) {
-	httpx.WriteJSON(w, http.StatusOK, region.Catalog)
+	servers, err := h.svc.ListAvailable(r.Context(), "")
+	if err != nil {
+		httpx.WriteError(w, err)
+		return
+	}
+	available := make(map[string]bool)
+	for _, server := range servers {
+		if server.Region != "" && server.ConnectionConfig != "" {
+			available[string(server.Region)] = true
+		}
+	}
+	out := make([]region.Info, 0, len(available))
+	for _, entry := range region.Catalog {
+		if available[entry.Code] {
+			out = append(out, entry)
+			delete(available, entry.Code)
+		}
+	}
+	custom := make([]string, 0, len(available))
+	for code := range available {
+		custom = append(custom, code)
+	}
+	sort.Strings(custom)
+	for _, code := range custom {
+		out = append(out, region.Info{Code: code, Label: region.LabelOf(code)})
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // ListAll handles "GET /servers/all" (admin-only, gated by

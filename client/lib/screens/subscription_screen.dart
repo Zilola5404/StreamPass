@@ -310,7 +310,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
     return _PlanCard(
       icon: Icons.calendar_today_outlined,
       title: title ?? plan.title,
-      detail: plan.description.isNotEmpty
+      detail: plan.maxDevices > 0
+          ? 'До ${plan.maxDevices} ${plan.maxDevices == 1 ? 'устройства' : 'устройств'}'
+          : plan.description.isNotEmpty
           ? plan.description
           : switch (plan.periodDays) {
               1 => 'Максимальная гибкость',
@@ -561,7 +563,7 @@ class _SubscriptionHero extends StatelessWidget {
                   letterSpacing: 3,
                   fontWeight: FontWeight.w800)),
           const SizedBox(height: 8),
-          Text('Быстрый и стабильный доступ без ограничений',
+          Text('Быстрый и стабильный доступ',
               textAlign: wide ? TextAlign.start : TextAlign.center,
               style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                   fontSize: wide ? 34 : 24,
