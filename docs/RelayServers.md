@@ -94,7 +94,7 @@ WHERE id = 'nl-amsterdam-1';
 ## Установка native Hysteria
 
 Скрипт: `scripts/setup-relay-hysteria.sh` — чистый StreamPass relay без Hiddify.
-Храните рядом с установочным скриптом файл `scripts/relay-egress.acl`.
+Храните рядом с установочным скриптом файлы `scripts/relay-egress.acl` и `scripts/hysteria-relay-common.sh`.
 Он закрывает доступ из туннеля к локальным сервисам, частным сетям и TCP-порту 25.
 
 ```bash
@@ -102,12 +102,12 @@ WHERE id = 'nl-amsterdam-1';
 AUTH_PASSWORD='<secret>' OBFS_PASSWORD='<secret>' LISTEN_PORT=443 bash setup-relay-hysteria.sh
 ```
 
-Переменные окружения: `AUTH_PASSWORD` (обязательно), `OBFS_PASSWORD` (обязательно), `LISTEN_PORT`, `HYSTERIA_VERSION`.
+Для общего пароля укажите `AUTH_PASSWORD`. Для персональной авторизации задайте `RELAY_AUTH_HTTP_URL` и закрытые реквизиты Traffic Stats. `OBFS_PASSWORD` и `LISTEN_PORT` можно задать при необходимости. При смене `HYSTERIA_VERSION` передайте опубликованный `HYSTERIA_SHA256` для архитектуры VPS.
 
-При загрузке с Windows используйте LF (не CRLF):
+При загрузке с Windows передавайте файлы скриптов с окончаниями строк LF.
 
 ```powershell
-scp scripts/setup-relay-hysteria.sh scripts/relay-egress.acl root@194.150.220.106:/root/
+scp scripts/setup-relay-hysteria.sh scripts/hysteria-relay-common.sh scripts/relay-egress.acl root@194.150.220.106:/root/
 ```
 
 ## Локальная проверка клиента

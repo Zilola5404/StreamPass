@@ -8,11 +8,16 @@
 # Then register via Admin API / scripts/register-region-relays.sh
 
 set -euo pipefail
+umask 077
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/hysteria-relay-common.sh"
 
-AUTH_PASSWORD="${AUTH_PASSWORD:?Set AUTH_PASSWORD}"
-OBFS_PASSWORD="${OBFS_PASSWORD:?Set OBFS_PASSWORD}"
+if [[ -z "${RELAY_AUTH_HTTP_URL:-}" ]]; then
+  export AUTH_PASSWORD="${AUTH_PASSWORD:?Set AUTH_PASSWORD or RELAY_AUTH_HTTP_URL}"
+fi
+# These test listeners share a host and cannot bind the same stats port.
+unset RELAY_TRAFFIC_STATS_LISTEN
 
 if [[ ! -x /usr/local/bin/hysteria ]]; then
   echo "hysteria binary missing — run setup-relay-hysteria.sh first" >&2
@@ -23,8 +28,8 @@ if [[ ! -f /etc/hysteria/cert.pem || ! -f /etc/hysteria/key.pem ]]; then
   exit 1
 fi
 
-mkdir -p /etc/hysteria/regions
-install -m 0644 "$SCRIPT_DIR/relay-egress.acl" /etc/hysteria/relay-egress.acl
+prepare_relay_files
+install -d -o root -g "$HYSTERIA_GROUP" -m 0750 /etc/hysteria/regions
 PIN_SHA256=$(openssl x509 -in /etc/hysteria/cert.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d :)
 
 declare -A PORTS=(
@@ -44,54 +49,21 @@ for code in de pl fi; do
   cfg="/etc/hysteria/regions/${code}.yaml"
   unit="hysteria-${code}"
 
-  cat >"$cfg" <<EOF
-listen: :${port}
-
-tls:
-  cert: /etc/hysteria/cert.pem
-  key: /etc/hysteria/key.pem
-
-auth:
-  type: password
-  password: ${AUTH_PASSWORD}
-
-obfs:
-  type: salamander
-  salamander:
-    password: ${OBFS_PASSWORD}
-
-bandwidth:
-  up: 1 gbps
-  down: 1 gbps
-
-acl:
-  file: /etc/hysteria/relay-egress.acl
-EOF
-
-  cat >"/etc/systemd/system/${unit}.service" <<EOF
-[Unit]
-Description=Hysteria2 StreamPass region ${code} (${city})
-After=network.target
-
-[Service]
-ExecStart=/usr/local/bin/hysteria server -c ${cfg}
-Restart=always
-RestartSec=5
-LimitNOFILE=1048576
-
-[Install]
-WantedBy=multi-user.target
-EOF
+  write_relay_config "$cfg" "$port"
+  write_relay_unit "$unit" "$cfg" "Hysteria2 StreamPass region ${code} (${city})"
 
   if command -v ufw >/dev/null 2>&1; then
     ufw allow "${port}/udp" || true
   fi
 
   systemctl daemon-reload
-  systemctl enable --now "$unit"
+  systemctl enable "$unit"
+  systemctl restart "$unit"
   sleep 1
-  systemctl --no-pager --full status "$unit" | head -n 8 || true
-  ss -ulnp | grep ":${port}" || echo "WARN: port ${port} not listening"
+  systemctl is-active --quiet "$unit"
+  if command -v ss >/dev/null 2>&1; then
+    ss -ulnp | grep ":${port}" || echo "WARN: port ${port} not listening"
+  fi
 
   echo "Region ${code} UDP ${port}"
 done
