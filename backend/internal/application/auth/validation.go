@@ -2,6 +2,7 @@ package auth
 
 import (
 	"regexp"
+	"strings"
 
 	apperrors "streampass/shared/errors"
 )
@@ -12,6 +13,10 @@ import (
 const minPasswordLength = 8
 
 var emailPattern = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
+
+func normalizeEmail(email string) string {
+	return strings.ToLower(strings.TrimSpace(email))
+}
 
 // validateCredentials applies the minimal validation the Auth use cases
 // need before touching the repository or hasher.

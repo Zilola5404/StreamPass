@@ -109,14 +109,28 @@ func TestAuth_registerLoginRefreshLogout(t *testing.T) {
 	pass := "password123"
 
 	status, body, _ := postJSON(t, srv, "/api/v1/register", map[string]string{
-		"email": email, "password": pass,
+		"email": " User1@EXAMPLE.COM ", "password": pass,
 	}, nil)
 	if status != http.StatusCreated {
 		t.Fatalf("register status=%d body=%v", status, body)
 	}
 	tokens := decodeTokens(t, body)
 
-	status, raw := getJSON(t, srv, "/api/v1/servers", nil)
+	status, _, raw := postJSON(t, srv, "/api/v1/register", map[string]string{
+		"email": email, "password": pass,
+	}, nil)
+	if status != http.StatusConflict {
+		t.Fatalf("case-insensitive duplicate registration: %d %s", status, raw)
+	}
+
+	status, _, raw = postJSON(t, srv, "/api/v1/login", map[string]string{
+		"email": " USER1@example.com ", "password": pass,
+	}, nil)
+	if status != http.StatusOK {
+		t.Fatalf("case-insensitive login: %d %s", status, raw)
+	}
+
+	status, raw = getJSON(t, srv, "/api/v1/servers", nil)
 	if status != http.StatusUnauthorized {
 		t.Fatalf("servers without auth: %d %s", status, raw)
 	}

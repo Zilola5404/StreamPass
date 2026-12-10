@@ -153,7 +153,7 @@ func TestForgotAndResetPassword(t *testing.T) {
 	mailer := make(testResetMailer, 1)
 	forgot := auth.NewForgotPasswordUseCase(users, tokens, mailer, log)
 	go forgot.RunDelivery(ctx)
-	res, err := forgot.Execute(ctx, "a@b.co")
+	res, err := forgot.Execute(ctx, " A@B.CO ")
 	if err != nil {
 		t.Fatal(err)
 	}

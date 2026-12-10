@@ -1,0 +1,1 @@
+DROP INDEX users_normalized_email_uidx;

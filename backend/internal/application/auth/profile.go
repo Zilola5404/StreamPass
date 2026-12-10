@@ -144,7 +144,7 @@ func NewForgotPasswordUseCase(repo user.Repository, tokens ResetTokenStore, mail
 
 // Execute always returns a generic success message (anti-enumeration).
 func (uc *ForgotPasswordUseCase) Execute(_ context.Context, email string) (*ForgotPasswordResult, error) {
-	email = strings.TrimSpace(email)
+	email = normalizeEmail(email)
 	if !emailPattern.MatchString(email) {
 		return nil, apperrors.New(apperrors.CodeInvalidInput, "invalid email format").
 			WithDetails(map[string]any{"field": "email"})

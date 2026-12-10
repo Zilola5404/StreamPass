@@ -71,7 +71,7 @@ func nullString(s string) any {
 
 // FindByEmail looks up a user by email.
 func (r *UserRepository) FindByEmail(ctx context.Context, email string) (*user.User, error) {
-	q := `SELECT ` + userSelectCols + ` FROM users WHERE email = $1`
+	q := `SELECT ` + userSelectCols + ` FROM users WHERE lower(btrim(email)) = lower(btrim($1))`
 	return r.scanOne(r.db.QueryRowContext(ctx, q, email), email)
 }
 

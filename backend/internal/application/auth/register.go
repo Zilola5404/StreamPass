@@ -61,6 +61,7 @@ func (uc *RegisterUseCase) WithTrialDays(days int) *RegisterUseCase {
 // Execute validates input, ensures the email is not taken, hashes the
 // password and persists a new User with a server-side free trial.
 func (uc *RegisterUseCase) Execute(ctx context.Context, email, password string, referralCode ...string) (*user.User, error) {
+	email = normalizeEmail(email)
 	if err := validateCredentials(email, password); err != nil {
 		return nil, err
 	}
@@ -108,6 +109,10 @@ func (uc *RegisterUseCase) Execute(ctx context.Context, email, password string, 
 	u.EntitlementSource = "trial"
 
 	if err := uc.repo.Create(ctx, u); err != nil {
+		if apperrors.CodeOf(err) == apperrors.CodeAlreadyExists {
+			return nil, apperrors.New(apperrors.CodeAlreadyExists, "email already registered").
+				WithDetails(map[string]any{"field": "email"})
+		}
 		uc.log.Error(ctx, err)
 		return nil, apperrors.Wrap(apperrors.CodeInternal, "failed to create user", err)
 	}

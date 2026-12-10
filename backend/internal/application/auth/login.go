@@ -8,8 +8,8 @@ import (
 
 	"streampass/backend/internal/domain/subscription"
 	"streampass/backend/internal/domain/user"
-	"streampass/shared/idgen"
 	apperrors "streampass/shared/errors"
+	"streampass/shared/idgen"
 	"streampass/shared/logger"
 )
 
@@ -23,14 +23,14 @@ type LoginInput struct {
 
 // LoginUseCase implements "POST /login" (spec section 13/22).
 type LoginUseCase struct {
-	repo        user.Repository
-	devices     user.DeviceRepository
-	hasher      PasswordHasher
-	tokens      TokenIssuer
-	sessions    user.SessionStore
-	clock       Clock
-	maxDevices  int
-	log         *logger.Logger
+	repo       user.Repository
+	devices    user.DeviceRepository
+	hasher     PasswordHasher
+	tokens     TokenIssuer
+	sessions   user.SessionStore
+	clock      Clock
+	maxDevices int
+	log        *logger.Logger
 }
 
 // NewLoginUseCase wires the use case via constructor injection.
@@ -58,7 +58,7 @@ func NewLoginUseCase(
 // When DeviceID is set, the device is registered / refreshed and the
 // multi-device limit is enforced (BL-049).
 func (uc *LoginUseCase) Execute(ctx context.Context, in LoginInput) (*TokenPair, error) {
-	u, err := uc.repo.FindByEmail(ctx, in.Email)
+	u, err := uc.repo.FindByEmail(ctx, normalizeEmail(in.Email))
 	if err != nil {
 		var appErr *apperrors.AppError
 		if errors.As(err, &appErr) && appErr.Code == apperrors.CodeNotFound {
