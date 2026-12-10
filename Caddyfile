@@ -1,5 +1,13 @@
 194-150-220-106.nip.io {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+
 	handle_path /admin/* {
+		header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 		root * /srv/admin
 		try_files {path} /index.html
 		file_server
@@ -14,8 +22,9 @@
 		file_server
 	}
 
-	# Public payment page (Telegram Stars / USDT) — TZ 02.3
+	# Public subscription instructions.
 	handle_path /pay/* {
+		header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 		root * /srv/web
 		rewrite * /pay.html
 		file_server

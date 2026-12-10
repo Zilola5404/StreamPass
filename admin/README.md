@@ -20,6 +20,8 @@ https://<host>/admin/
 
 Ключ только в `sessionStorage` вкладки.
 
+Панель, открытая через Caddy, обращается к API на том же домене. Для работы с другим сервером откройте его страницу `/admin/`.
+
 ## Deploy
 
 `docker-compose` монтирует `./admin` в Caddy (`/srv/admin`). После pull на сервере:
