@@ -475,10 +475,6 @@ func fetchDoHWithClient(ctx context.Context, client *http.Client, query []byte) 
 	return raw, extractTTL(raw), nil
 }
 
-func (r *Resolver) fetchPlainUDP(ctx context.Context, query []byte) ([]byte, time.Duration, error) {
-	return r.fetchPlainUDPTo(ctx, query, plainDNSAddr)
-}
-
 func (r *Resolver) fetchPlainUDPTo(ctx context.Context, query []byte, addr string) ([]byte, time.Duration, error) {
 	var lc net.ListenConfig
 	lc.Control = protect.Control

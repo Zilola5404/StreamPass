@@ -479,12 +479,3 @@ func (s *Service) CancelSubscription(ctx context.Context, userID user.ID) error 
 	s.log.Info(ctx, "subscription cancel recorded (access until active_until)")
 	return nil
 }
-
-// PaymentsRepo exposes the payment repository for Telegram/USDT modules.
-func (s *Service) PaymentsRepo() subscription.PaymentRepository { return s.payments }
-
-// UsersRepo exposes users for Telegram/USDT modules.
-func (s *Service) UsersRepo() user.Repository { return s.users }
-
-// ClockNow returns current time.
-func (s *Service) ClockNow() time.Time { return s.clock.Now() }

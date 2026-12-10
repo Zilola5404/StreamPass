@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -155,7 +156,7 @@ func run() error {
 	}
 
 	srv := &http.Server{
-		Addr:              ":" + intToStr(cfg.IntOr("server.http_port", 8080)),
+		Addr:              ":" + strconv.Itoa(cfg.IntOr("server.http_port", 8080)),
 		Handler:           router.New(deps),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -344,7 +345,7 @@ func (idGeneratorAdapter) NewID() user.ID { return user.ID(idgen.New()) }
 
 func buildPostgresDSN(cfg *config.Config) string {
 	return "host=" + cfg.StringOr("database.host", "localhost") +
-		" port=" + intToStr(cfg.IntOr("database.port", 5432)) +
+		" port=" + strconv.Itoa(cfg.IntOr("database.port", 5432)) +
 		" dbname=" + cfg.StringOr("database.name", "streampass") +
 		" user=" + cfg.StringOr("database.user", "streampass") +
 		" password=" + cfg.StringOr("database.password", "") +
@@ -356,28 +357,6 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
-}
-
-func intToStr(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	var buf [20]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	if neg {
-		i--
-		buf[i] = '-'
-	}
-	return string(buf[i:])
 }
 
 // serveWithGracefulShutdown runs srv until SIGINT/SIGTERM, then drains

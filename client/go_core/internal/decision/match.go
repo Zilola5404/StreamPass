@@ -112,11 +112,6 @@ func reasonForDefault(mode Mode) string {
 	return "default_relay_foreign"
 }
 
-func (e *Engine) matchRules(rules []Rule, host string, ip netip.Addr) (Mode, bool) {
-	mode, _, ok := e.matchRulesDetail(rules, host, ip)
-	return mode, ok
-}
-
 func (e *Engine) matchRulesDetail(rules []Rule, host string, ip netip.Addr) (Mode, string, bool) {
 	for _, r := range rules {
 		switch r.Kind {

@@ -234,12 +234,6 @@ func (f *fakePayments) FetchPaymentStatus(_ context.Context, providerPaymentID s
 	return st, nil
 }
 
-func (f *fakePayments) Succeed(id string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.payments[id] = billingsvc.PaymentStatusSucceeded
-}
-
 // NewTestHandler wires a full HTTP API against the given DB (mirrors buildDeps).
 func NewTestHandler(t *testing.T, db *sql.DB) (http.Handler, *fakePayments) {
 	return newTestHandler(t, db, nil)
