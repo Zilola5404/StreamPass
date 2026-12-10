@@ -72,8 +72,7 @@ class _ExclusionsScreenState extends State<ExclusionsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Домены из этого списка всегда идут напрямую, '
-                    'минуя relay — даже если правило сервера говорит иначе.',
+                    'Домены из этого списка открываются напрямую, минуя сервер StreamPass.',
                     style: Theme.of(context).textTheme.bodyMedium,
                   ),
                   const SizedBox(height: 16),

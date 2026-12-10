@@ -143,7 +143,7 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
       _DiagRow('Traffic Ready', conn.trafficReady ? 'yes' : 'no'),
       _DiagRow('UI Подключено', conn.showConnected ? 'yes' : 'no'),
       _DiagRow('Relay', _last?.relayName ?? '—'),
-      _DiagRow('RTT', _last?.pingMs != null ? '${_last!.pingMs} ms' : '—'),
+      _DiagRow('Задержка', _last?.pingMs != null ? '${_last!.pingMs} мс' : '—'),
       _DiagRow('Время соединения', _uptime),
       _DiagRow('Код ошибки', _last?.errorMessage ?? '—'),
       _DiagRow('Версия клиента', BuildInfo.label),

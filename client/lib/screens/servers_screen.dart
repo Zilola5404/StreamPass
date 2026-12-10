@@ -81,7 +81,7 @@ class _ServersScreenState extends State<ServersScreen>
     await _settings.setAutoSelectRelay(true);
     if (!mounted) return;
     if (_isTab) {
-      _showSaved('Автовыбор relay включён');
+      _showSaved('Автовыбор сервера включён');
       widget.onSelectionChanged?.call();
       setState(() {});
       return;
@@ -96,7 +96,7 @@ class _ServersScreenState extends State<ServersScreen>
     await _settings.setAutoSelectRelay(false);
     if (!mounted) return;
     if (_isTab) {
-      _showSaved('Выбран ${server.id}');
+      _showSaved('Сервер выбран · ${server.displayRegion}');
       widget.onSelectionChanged?.call();
       setState(() {});
       return;
@@ -191,7 +191,7 @@ class _ServersScreenState extends State<ServersScreen>
       children: [
         _ChoiceTile(
           title: 'Автовыбор',
-          subtitle: 'Лучший relay по нагрузке и RTT',
+          subtitle: 'Выбор сервера по задержке и нагрузке',
           selected: _prefs.autoSelectRelay && _prefs.preferredRegion.isEmpty,
           onTap: _selectAuto,
         ),
@@ -222,9 +222,12 @@ class _ServersScreenState extends State<ServersScreen>
             ),
           ),
           const SizedBox(height: 8),
-          for (final server in byRegion[code]!) ...[
+          for (final (index, server) in byRegion[code]!.indexed) ...[
             _ServerTile(
               server: server,
+              name: byRegion[code]!.length == 1
+                  ? server.displayRegion
+                  : '${server.displayRegion} · Сервер ${index + 1}',
               selected: selectedId == server.id && !_prefs.autoSelectRelay,
               onTap: () => _selectServer(server),
             ),
@@ -302,11 +305,13 @@ class _ChoiceTile extends StatelessWidget {
 
 class _ServerTile extends StatelessWidget {
   final RelayServer server;
+  final String name;
   final bool selected;
   final VoidCallback onTap;
 
   const _ServerTile({
     required this.server,
+    required this.name,
     required this.selected,
     required this.onTap,
   });
@@ -338,10 +343,10 @@ class _ServerTile extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(server.id, style: Theme.of(context).textTheme.titleMedium),
+                    Text(name, style: Theme.of(context).textTheme.titleMedium),
                     const SizedBox(height: 4),
                     Text(
-                      'Доступен · ${server.rttMs} ms',
+                      server.rttMs > 0 ? 'Доступен · ${server.rttMs} мс' : 'Доступен',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],

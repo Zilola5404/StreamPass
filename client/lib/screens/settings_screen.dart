@@ -222,8 +222,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onChanged: _updateAutoConnect,
               ),
               SwitchListTile(
-                title: const Text('Автовыбор Relay'),
-                subtitle: const Text('Выбирать сервер автоматически по RTT и нагрузке'),
+                title: const Text('Автовыбор сервера'),
+                subtitle: const Text('Выбирать сервер по задержке и нагрузке'),
                 value: _settings.autoSelectRelay,
                 activeColor: AppColors.accent,
                 onChanged: _updateAutoRelay,

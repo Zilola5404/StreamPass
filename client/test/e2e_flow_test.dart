@@ -93,7 +93,8 @@ void main() {
     expect(find.byType(ServersScreen), findsOneWidget);
     expect(find.text('Автовыбор'), findsOneWidget);
     expect(find.textContaining('Warsaw'), findsWidgets);
-    expect(find.text('nl-native-1'), findsOneWidget);
+    expect(find.text('nl-native-1'), findsNothing);
+    expect(find.textContaining('Amsterdam'), findsWidgets);
   });
 
   testWidgets('E2E: register mode creates account then Home', (tester) async {

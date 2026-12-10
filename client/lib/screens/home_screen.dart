@@ -1337,8 +1337,8 @@ class _RelayCard extends StatelessWidget {
         : relay == null
             ? 'Откройте список серверов, чтобы проверить доступность'
             : relay!.healthy
-                ? relay!.id
-                : 'Резервный · ${relay!.id}';
+                ? 'Сервер доступен'
+                : 'Резервный сервер';
 
     return GestureDetector(
       onTap: onTap,
@@ -1359,7 +1359,7 @@ class _RelayCard extends StatelessWidget {
             ),
             if (pingMs != null && pingMs! > 0)
               Text(
-                '$pingMs ms',
+                '$pingMs мс',
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
                       color: AppColors.green,
                       fontSize: 15,
@@ -1405,7 +1405,7 @@ class _RouteCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  autoMode ? 'Автоматический' : 'Автомаршрутизация выключена',
+                  autoMode ? 'Автоматический' : 'Ручной',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
