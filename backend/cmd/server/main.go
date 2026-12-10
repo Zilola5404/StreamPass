@@ -31,6 +31,7 @@ import (
 	"streampass/backend/internal/domain/user"
 	"streampass/backend/internal/infrastructure/http/handler"
 	"streampass/backend/internal/infrastructure/http/router"
+	"streampass/backend/internal/infrastructure/mail"
 	"streampass/backend/internal/infrastructure/payment/platega"
 	"streampass/backend/internal/infrastructure/payment/telegram"
 	"streampass/backend/internal/infrastructure/payment/yookassa"
@@ -80,7 +81,16 @@ func run() error {
 		Password: cfg.StringOr("redis.password", ""),
 	})
 
-	deps := buildDeps(cfg, db, redis, log)
+	var resetMailer authsvc.ResetMailer
+	if host := cfg.StringOr("smtp.host", ""); host != "" {
+		sender, err := mail.NewResetSender(host, cfg.IntOr("smtp.port", 587),
+			cfg.StringOr("smtp.from", ""), cfg.StringOr("smtp.username", ""), cfg.StringOr("smtp.password", ""))
+		if err != nil {
+			return err
+		}
+		resetMailer = sender
+	}
+	deps := buildDeps(ctx, cfg, db, redis, log, resetMailer)
 	go deps.Diag.RunRetention(ctx)
 
 	if tg := telegram.New(cfg.StringOr("billing.telegram_bot_token", "")); tg.Enabled() {
@@ -109,7 +119,7 @@ func run() error {
 // service and returns the router.Deps struct main() hands to router.New.
 // Kept as one function (rather than spread across main) so the full
 // dependency graph is visible in one place.
-func buildDeps(cfg *config.Config, db *sql.DB, redis *redisclient.Client, log *logger.Logger) router.Deps {
+func buildDeps(ctx context.Context, cfg *config.Config, db *sql.DB, redis *redisclient.Client, log *logger.Logger, resetMailer authsvc.ResetMailer) router.Deps {
 	// --- Infrastructure adapters ---
 	userRepo := postgres.NewUserRepository(db)
 	deviceRepo := postgres.NewDeviceRepository(db)
@@ -172,7 +182,8 @@ func buildDeps(cfg *config.Config, db *sql.DB, redis *redisclient.Client, log *l
 	getProfileUC := authsvc.NewGetProfileUseCase(userRepo, log)
 	changePasswordUC := authsvc.NewChangePasswordUseCase(userRepo, hasher, sessions, authsvc.SystemClock{}, log)
 	deleteAccountUC := authsvc.NewDeleteAccountUseCase(userRepo, sessions, log)
-	forgotPasswordUC := authsvc.NewForgotPasswordUseCase(userRepo, resetTokens, false, log)
+	forgotPasswordUC := authsvc.NewForgotPasswordUseCase(userRepo, resetTokens, resetMailer, log)
+	go forgotPasswordUC.RunDelivery(ctx)
 	resetPasswordUC := authsvc.NewResetPasswordUseCase(userRepo, hasher, resetTokens, sessions, authsvc.SystemClock{}, log)
 	listDevicesUC := authsvc.NewListDevicesUseCase(deviceRepo, maxDevices, log)
 	revokeDeviceUC := authsvc.NewRevokeDeviceUseCase(deviceRepo, sessions, log)

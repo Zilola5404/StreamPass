@@ -27,12 +27,10 @@ func (s *ResetTokenStore) Save(ctx context.Context, token string, userID user.ID
 
 // Consume returns the user ID and deletes the token (one-time use).
 func (s *ResetTokenStore) Consume(ctx context.Context, token string) (user.ID, error) {
-	key := resetTokenKeyPrefix + token
-	val, err := s.client.Get(ctx, key)
+	val, err := s.client.GetDel(ctx, resetTokenKeyPrefix+token)
 	if err != nil {
 		return "", err
 	}
-	_ = s.client.Del(ctx, key)
 	if val == "" {
 		return "", apperrors.New(apperrors.CodeNotFound, "reset token not found")
 	}

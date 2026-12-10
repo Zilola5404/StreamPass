@@ -5,6 +5,7 @@ import '../services/settings_service.dart';
 import '../services/streampass_api.dart';
 import '../widgets/password_field.dart';
 import 'main_shell.dart';
+import 'forgot_password_screen.dart';
 import 'legal_document_screen.dart';
 
 class OnboardingScreen extends StatefulWidget {
@@ -185,7 +186,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                     onPressed: () {
                       Navigator.of(context).push(
                         MaterialPageRoute(
-                          builder: (_) => LegalDocumentScreen.passwordSupport(),
+                          builder: (_) => ForgotPasswordScreen(authService: widget.authService),
                         ),
                       );
                     },

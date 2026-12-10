@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../services/auth_service.dart';
 import '../theme/app_theme.dart';
+import 'legal_document_screen.dart';
 
 /// E01b — восстановление пароля (BL-042).
 class ForgotPasswordScreen extends StatefulWidget {
@@ -21,7 +21,6 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   bool _loading = false;
   String? _message;
   String? _error;
-  String? _debugToken;
 
   Future<void> _request() async {
     final email = _emailCtrl.text.trim();
@@ -42,12 +41,8 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         _error = result.message;
         return;
       }
-      _sent = true;
+      _sent = result.deliveryAvailable;
       _message = result.message;
-      _debugToken = result.resetToken;
-      if (result.resetToken != null && result.resetToken!.isNotEmpty) {
-        _tokenCtrl.text = result.resetToken!;
-      }
     });
   }
 
@@ -104,9 +99,13 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
               Text(
                 _sent
                     ? 'Введите код из письма и новый пароль.'
-                    : 'Укажите email — мы отправим инструкции, если аккаунт существует.',
+                    : 'Введите электронную почту, указанную при регистрации.',
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
+              if (_message != null) ...[
+                const SizedBox(height: 12),
+                Text(_message!, style: Theme.of(context).textTheme.bodyMedium),
+              ],
               const SizedBox(height: 24),
               if (!_sent) ...[
                 TextField(
@@ -133,38 +132,6 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                   ),
                 ),
               ] else ...[
-                if (_message != null)
-                  Text(_message!, style: Theme.of(context).textTheme.bodyMedium),
-                if (_debugToken != null && _debugToken!.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: AppColors.surface,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Код (временный режим без email):',
-                          style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
-                        ),
-                        const SizedBox(height: 6),
-                        SelectableText(
-                          _debugToken!,
-                          style: const TextStyle(fontSize: 11, color: AppColors.textPrimary),
-                        ),
-                        TextButton(
-                          onPressed: () {
-                            Clipboard.setData(ClipboardData(text: _debugToken!));
-                          },
-                          child: const Text('Скопировать'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
                 const SizedBox(height: 16),
                 TextField(
                   controller: _tokenCtrl,
@@ -200,12 +167,18 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                       ? null
                       : () => setState(() {
                             _sent = false;
-                            _debugToken = null;
+                            _tokenCtrl.clear();
                             _message = null;
                           }),
                   child: const Text('Отправить код снова'),
                 ),
               ],
+              TextButton(
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => LegalDocumentScreen.passwordSupport(),
+                )),
+                child: const Text('Написать в поддержку'),
+              ),
               if (_error != null) ...[
                 const SizedBox(height: 16),
                 Text(_error!, style: const TextStyle(color: AppColors.danger)),

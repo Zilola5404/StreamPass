@@ -223,8 +223,8 @@ type forgotPasswordRequest struct {
 }
 
 type forgotPasswordResponse struct {
-	Message    string `json:"message"`
-	ResetToken string `json:"reset_token,omitempty"`
+	Message           string `json:"message"`
+	DeliveryAvailable bool   `json:"delivery_available"`
 }
 
 // ForgotPassword handles "POST /password/forgot" (public, rate-limited).
@@ -240,8 +240,8 @@ func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, forgotPasswordResponse{
-		Message:    result.Message,
-		ResetToken: result.ResetToken,
+		Message:           result.Message,
+		DeliveryAvailable: result.DeliveryAvailable,
 	})
 }
 

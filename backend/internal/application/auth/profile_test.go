@@ -13,8 +13,8 @@ import (
 )
 
 type memUsers struct {
-	mu    sync.Mutex
-	byID  map[user.ID]*user.User
+	mu     sync.Mutex
+	byID   map[user.ID]*user.User
 	byMail map[string]*user.User
 }
 
@@ -54,13 +54,13 @@ func (m *memUsers) ExtendSubscription(context.Context, user.ID, time.Time) error
 func (m *memUsers) ActivatePaidPlan(context.Context, user.ID, time.Time, string) error {
 	return nil
 }
-func (m *memUsers) CancelAutoRenew(context.Context, user.ID, time.Time) error { return nil }
-func (m *memUsers) ClearSubscription(context.Context, user.ID, time.Time) error  { return nil }
+func (m *memUsers) CancelAutoRenew(context.Context, user.ID, time.Time) error   { return nil }
+func (m *memUsers) ClearSubscription(context.Context, user.ID, time.Time) error { return nil }
 func (m *memUsers) SetBanned(context.Context, user.ID, *time.Time, time.Time) error {
 	return nil
 }
 func (m *memUsers) SearchByEmail(context.Context, string) ([]*user.User, error) { return nil, nil }
-func (m *memUsers) List(context.Context) ([]*user.User, error)                   { return nil, nil }
+func (m *memUsers) List(context.Context) ([]*user.User, error)                  { return nil, nil }
 func (m *memUsers) UpdatePasswordHash(_ context.Context, id user.ID, hash string, now time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -87,7 +87,7 @@ func (m *memUsers) Delete(_ context.Context, id user.ID) error {
 type plainHasher struct{}
 
 func (plainHasher) Hash(p string) (string, error) { return "h:" + p, nil }
-func (plainHasher) Verify(hash, p string) bool     { return hash == "h:"+p }
+func (plainHasher) Verify(hash, p string) bool    { return hash == "h:"+p }
 
 type memSessions struct {
 	revoked int
@@ -132,6 +132,13 @@ type fixedClock struct{ t time.Time }
 
 func (c fixedClock) Now() time.Time { return c.t }
 
+type testResetMailer chan string
+
+func (m testResetMailer) SendResetCode(_ context.Context, _ string, code string) error {
+	m <- code
+	return nil
+}
+
 func TestForgotAndResetPassword(t *testing.T) {
 	log := logger.New("test", "error")
 	users := newMemUsers()
@@ -141,18 +148,32 @@ func TestForgotAndResetPassword(t *testing.T) {
 	sessions := &memSessions{}
 	clock := fixedClock{t: time.Now().UTC()}
 
-	forgot := auth.NewForgotPasswordUseCase(users, tokens, true, log)
-	res, err := forgot.Execute(context.Background(), "a@b.co")
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	mailer := make(testResetMailer, 1)
+	forgot := auth.NewForgotPasswordUseCase(users, tokens, mailer, log)
+	go forgot.RunDelivery(ctx)
+	res, err := forgot.Execute(ctx, "a@b.co")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.ResetToken == "" {
-		t.Fatal("expected exposed reset token")
+	unknown, err := forgot.Execute(ctx, "unknown@b.co")
+	if err != nil || unknown == nil || *unknown != *res || !res.DeliveryAvailable {
+		t.Fatal("email delivery must return the same response for any valid address")
+	}
+	var code string
+	select {
+	case code = <-mailer:
+	case <-ctx.Done():
+		t.Fatal("expected code via email")
 	}
 
 	reset := auth.NewResetPasswordUseCase(users, plainHasher{}, tokens, sessions, clock, log)
-	if err := reset.Execute(context.Background(), res.ResetToken, "newpass99"); err != nil {
+	if err := reset.Execute(ctx, code, "newpass99"); err != nil {
 		t.Fatal(err)
+	}
+	if err := reset.Execute(ctx, code, "anotherpass99"); err == nil {
+		t.Fatal("recovery code was accepted twice")
 	}
 	got, _ := users.FindByID(context.Background(), "u1")
 	if got.PasswordHash != "h:newpass99" {

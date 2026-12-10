@@ -193,8 +193,7 @@ class AuthService {
     await clearSession();
   }
 
-  /// POST /password/forgot — anti-enumeration; may include reset_token when
-  /// server has auth.expose_reset_token (no SMTP yet).
+  /// Requests a recovery email without revealing whether the account exists.
   Future<ForgotPasswordResult> forgotPassword(String email) async {
     try {
       final res = await _client.post(
@@ -210,7 +209,7 @@ class AuthService {
         success: true,
         message: (body?['message'] as String?) ??
             'Если аккаунт с таким адресом существует, инструкции отправлены.',
-        resetToken: body?['reset_token'] as String?,
+        deliveryAvailable: body?['delivery_available'] == true,
       );
     } catch (_) {
       return ForgotPasswordResult(
@@ -424,11 +423,11 @@ class AuthResult {
 class ForgotPasswordResult {
   final bool success;
   final String message;
-  final String? resetToken;
+  final bool deliveryAvailable;
   ForgotPasswordResult({
     required this.success,
     required this.message,
-    this.resetToken,
+    this.deliveryAvailable = false,
   });
 }
 

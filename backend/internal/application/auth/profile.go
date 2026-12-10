@@ -118,56 +118,88 @@ func (uc *DeleteAccountUseCase) Execute(ctx context.Context, userID user.ID) err
 	return nil
 }
 
-// ForgotPasswordResult is returned to the HTTP layer. ResetToken is only
-// populated when the server is configured to expose it (no SMTP yet).
+// ResetMailer delivers a one-time code to the account address.
+type ResetMailer interface {
+	SendResetCode(ctx context.Context, email, code string) error
+}
+
 type ForgotPasswordResult struct {
-	Message    string
-	ResetToken string // empty unless ExposeResetToken
+	Message           string
+	DeliveryAvailable bool
 }
 
 // ForgotPasswordUseCase implements POST /password/forgot.
 type ForgotPasswordUseCase struct {
-	repo             user.Repository
-	tokens           ResetTokenStore
-	exposeResetToken bool
-	log              *logger.Logger
+	repo   user.Repository
+	tokens ResetTokenStore
+	mailer ResetMailer
+	queue  chan string
+	log    *logger.Logger
 }
 
 // NewForgotPasswordUseCase wires the use case.
-func NewForgotPasswordUseCase(repo user.Repository, tokens ResetTokenStore, exposeResetToken bool, log *logger.Logger) *ForgotPasswordUseCase {
-	return &ForgotPasswordUseCase{repo: repo, tokens: tokens, exposeResetToken: exposeResetToken, log: log.With("forgot_password")}
+func NewForgotPasswordUseCase(repo user.Repository, tokens ResetTokenStore, mailer ResetMailer, log *logger.Logger) *ForgotPasswordUseCase {
+	return &ForgotPasswordUseCase{repo: repo, tokens: tokens, mailer: mailer, queue: make(chan string, 64), log: log.With("forgot_password")}
 }
 
 // Execute always returns a generic success message (anti-enumeration).
-func (uc *ForgotPasswordUseCase) Execute(ctx context.Context, email string) (*ForgotPasswordResult, error) {
-	const msg = "Если аккаунт с таким адресом существует, инструкции отправлены."
+func (uc *ForgotPasswordUseCase) Execute(_ context.Context, email string) (*ForgotPasswordResult, error) {
 	email = strings.TrimSpace(email)
 	if !emailPattern.MatchString(email) {
 		return nil, apperrors.New(apperrors.CodeInvalidInput, "invalid email format").
 			WithDetails(map[string]any{"field": "email"})
 	}
 
-	result := &ForgotPasswordResult{Message: msg}
+	if uc.mailer == nil {
+		return &ForgotPasswordResult{Message: "Восстановление по почте пока недоступно. Обратитесь в поддержку."}, nil
+	}
+	select {
+	case uc.queue <- email:
+		return &ForgotPasswordResult{
+			Message:           "Если аккаунт с таким адресом существует, на почту придёт код.",
+			DeliveryAvailable: true,
+		}, nil
+	default:
+		return nil, apperrors.New(apperrors.CodeUnavailable, "password reset is temporarily unavailable")
+	}
+}
+
+// RunDelivery keeps account lookup and email delivery off the HTTP response path.
+func (uc *ForgotPasswordUseCase) RunDelivery(ctx context.Context) {
+	if uc.mailer == nil {
+		return
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case email := <-uc.queue:
+			delivery, cancel := context.WithTimeout(ctx, 15*time.Second)
+			uc.deliver(delivery, email)
+			cancel()
+		}
+	}
+}
+
+func (uc *ForgotPasswordUseCase) deliver(ctx context.Context, email string) {
 	u, err := uc.repo.FindByEmail(ctx, email)
 	if err != nil {
 		var appErr *apperrors.AppError
 		if errors.As(err, &appErr) && appErr.Code == apperrors.CodeNotFound {
-			return result, nil
+			return
 		}
 		uc.log.Error(ctx, err)
-		return nil, apperrors.Wrap(apperrors.CodeInternal, "failed to look up user", err)
+		return
 	}
 
 	token := idgen.New()
 	if err := uc.tokens.Save(ctx, token, u.ID, ResetTokenTTL); err != nil {
 		uc.log.Error(ctx, err)
-		return nil, apperrors.Wrap(apperrors.CodeInternal, "failed to store reset token", err)
+		return
 	}
-	if uc.exposeResetToken {
-		result.ResetToken = token
-		uc.log.Info(ctx, "password reset token issued (expose_reset_token=true)")
+	if err := uc.mailer.SendResetCode(ctx, u.Email, token); err != nil {
+		uc.log.Error(ctx, err)
 	}
-	return result, nil
 }
 
 // ResetPasswordUseCase implements POST /password/reset.

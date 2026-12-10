@@ -92,10 +92,13 @@ func dispatchMockCommand(args []string, store map[string]string) string {
 	case "SET":
 		store[args[1]] = args[2]
 		return "+OK\r\n"
-	case "GET":
+	case "GET", "GETDEL":
 		v, ok := store[args[1]]
 		if !ok {
 			return "$-1\r\n"
+		}
+		if args[0] == "GETDEL" {
+			delete(store, args[1])
 		}
 		return "$" + itoa(len(v)) + "\r\n" + v + "\r\n"
 	case "DEL":
@@ -151,5 +154,19 @@ func TestClient_SetGetDelExists(t *testing.T) {
 
 	if _, err := client.Get(ctx, "foo"); err == nil {
 		t.Error("Get() after Del() expected NotFound error, got nil")
+	}
+}
+
+func TestResetTokenStoreConsumesTokenOnce(t *testing.T) {
+	ctx := context.Background()
+	store := NewResetTokenStore(New(Config{Addr: startMockRedis(t)}))
+	if err := store.Save(ctx, "one-time-code", "user-1", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := store.Consume(ctx, "one-time-code"); err != nil || got != "user-1" {
+		t.Fatalf("Consume = %q, %v", got, err)
+	}
+	if _, err := store.Consume(ctx, "one-time-code"); err == nil {
+		t.Fatal("reset code was accepted more than once")
 	}
 }

@@ -260,7 +260,7 @@ func NewTestHandler(t *testing.T, db *sql.DB) (http.Handler, *fakePayments) {
 		authsvc.NewGetProfileUseCase(userRepo, log),
 		authsvc.NewChangePasswordUseCase(userRepo, hasher, sessions, authsvc.SystemClock{}, log),
 		authsvc.NewDeleteAccountUseCase(userRepo, sessions, log),
-		authsvc.NewForgotPasswordUseCase(userRepo, resetTokens, true, log),
+		authsvc.NewForgotPasswordUseCase(userRepo, resetTokens, nil, log),
 		authsvc.NewResetPasswordUseCase(userRepo, hasher, resetTokens, sessions, authsvc.SystemClock{}, log),
 		authsvc.NewListDevicesUseCase(deviceRepo, 3, log),
 		authsvc.NewRevokeDeviceUseCase(deviceRepo, sessions, log),

@@ -122,14 +122,23 @@ func (c *Client) Set(ctx context.Context, key, value string, ttl time.Duration) 
 
 // Get retrieves a key's value. Returns apperrors.CodeNotFound if absent.
 func (c *Client) Get(ctx context.Context, key string) (string, error) {
+	return c.get(ctx, "GET", key)
+}
+
+// GetDel retrieves and removes the value atomically (Redis 6.2+).
+func (c *Client) GetDel(ctx context.Context, key string) (string, error) {
+	return c.get(ctx, "GETDEL", key)
+}
+
+func (c *Client) get(ctx context.Context, command, key string) (string, error) {
 	cn, err := c.getConn(ctx)
 	if err != nil {
 		return "", err
 	}
-	reply, err := cn.do("GET", key)
+	reply, err := cn.do(command, key)
 	if err != nil {
 		c.discard(cn)
-		return "", apperrors.Wrap(apperrors.CodeUnavailable, "redis GET failed", err)
+		return "", apperrors.Wrap(apperrors.CodeUnavailable, "redis "+command+" failed", err)
 	}
 	c.release(cn)
 	if reply.isNil {
