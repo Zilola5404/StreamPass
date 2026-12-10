@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:streampass/screens/subscription_screen.dart';
 import 'package:streampass/services/auth_service.dart';
@@ -27,6 +28,21 @@ class _DelayedBillingApi extends StreamPassApi {
   Future<List<PlanInfo>> fetchPlans() => plans.future;
 }
 
+class _CheckoutBillingApi extends _DelayedBillingApi {
+  List<PaymentRecord> receipts = const [];
+
+  @override
+  Future<String> createOrder(String planCode) async => 'current-order';
+
+  @override
+  Future<String> createPayment(
+          {String planCode = 'personal_basic', String? orderId}) async =>
+      'https://t.me/stream_example';
+
+  @override
+  Future<List<PaymentRecord>> fetchPayments() async => receipts;
+}
+
 void main() {
   testWidgets('Paid cards render before billing requests finish',
       (tester) async {
@@ -48,5 +64,55 @@ void main() {
       pay,
     );
     expect(button.onPressed, isNotNull);
+  });
+
+  testWidgets('Checkout only confirms success for its own order',
+      (tester) async {
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (_) async => true);
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final api = _CheckoutBillingApi()
+      ..receipts = const [
+        PaymentRecord(
+          orderId: 'old-order',
+          id: 'old-payment',
+          amountRub: 15,
+          periodDays: 1,
+          status: 'SUCCEEDED',
+        )
+      ];
+    api.plans.complete(const [
+      PlanInfo(
+          code: 'daily',
+          title: 'На день',
+          amountRub: 15,
+          periodDays: 1,
+          currency: 'XTR'),
+    ]);
+    await tester.pumpWidget(MaterialApp(home: SubscriptionScreen(api: api)));
+    await tester.pump();
+    final pay = find.widgetWithText(ElevatedButton, 'Оплатить через Telegram');
+    await tester.scrollUntilVisible(pay, 120);
+    await tester.tap(pay);
+    await tester.pump();
+
+    expect(find.text('Оплата подтверждена'), findsNothing);
+    final refresh = find.widgetWithText(TextButton, 'Обновить статус оплаты');
+    expect(refresh, findsOneWidget);
+    await tester.ensureVisible(refresh);
+    api.receipts = const [
+      PaymentRecord(
+        orderId: 'current-order',
+        id: 'current-payment',
+        amountRub: 15,
+        periodDays: 1,
+        status: 'SUCCEEDED',
+      )
+    ];
+    await tester.tap(refresh);
+    await tester.pump();
+    expect(find.text('Оплата подтверждена'), findsOneWidget);
   });
 }

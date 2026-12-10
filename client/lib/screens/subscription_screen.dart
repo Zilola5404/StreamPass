@@ -29,7 +29,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
   bool _paymentsFailed = false;
   int _loadGeneration = 0;
   bool _payLoading = false;
-  bool _awaitingPaymentReturn = false;
+  String? _checkoutOrderId;
   String? _error;
 
   @override
@@ -49,9 +49,6 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _load();
-      if (_awaitingPaymentReturn && mounted) {
-        setState(() => _awaitingPaymentReturn = false);
-      }
     }
   }
 
@@ -127,16 +124,18 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
       _payLoading = true;
       _error = null;
     });
+    String? orderId;
     try {
       final plan = _selectedPlan;
-      final orderId = await widget.api.createOrder(plan);
+      orderId = await widget.api.createOrder(plan);
       final url =
           await widget.api.createPayment(planCode: plan, orderId: orderId);
+      if (!mounted) return;
+      setState(() => _checkoutOrderId = orderId);
       final uri = Uri.parse(url);
       final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!opened) throw Exception('launch failed');
       if (mounted) {
-        setState(() => _awaitingPaymentReturn = true);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
@@ -148,12 +147,30 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
       }
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e is ApiException && e.statusCode == 409
-          ? 'Заказ уже обрабатывается. Обновите историю платежей.'
-          : 'Не удалось открыть страницу оплаты. Проверьте историю и попробуйте снова.');
+      setState(() {
+        if (e is ApiException && e.statusCode == 409) {
+          _checkoutOrderId = orderId;
+          _error = 'Заказ уже обрабатывается. Обновите статус оплаты.';
+        } else {
+          if (_checkoutOrderId == orderId) _checkoutOrderId = null;
+          _error = 'Не удалось открыть страницу оплаты. Попробуйте снова.';
+        }
+      });
     } finally {
       if (mounted) setState(() => _payLoading = false);
     }
+  }
+
+  String? get _checkoutStatus {
+    final orderId = _checkoutOrderId;
+    if (orderId == null) return null;
+    final attempts = _payments.where((payment) => payment.orderId == orderId);
+    for (final status in const ['SUCCEEDED', 'PENDING', 'REFUNDED', 'FAILED']) {
+      if (attempts.any((payment) => payment.status.toUpperCase() == status)) {
+        return status;
+      }
+    }
+    return 'PENDING';
   }
 
   String _fmtDate(DateTime d) {
@@ -248,10 +265,15 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Заменить код?'),
-        content: const Text('Старый код перестанет действовать при новых регистрациях.'),
+        content: const Text(
+            'Старый код перестанет действовать при новых регистрациях.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),
-          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Заменить')),
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Отмена')),
+          TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Заменить')),
         ],
       ),
     );
@@ -315,13 +337,13 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
       detail: plan.maxDevices > 0
           ? 'До ${plan.maxDevices} ${plan.maxDevices == 1 ? 'устройства' : 'устройств'}'
           : plan.description.isNotEmpty
-          ? plan.description
-          : switch (plan.periodDays) {
-              1 => 'Максимальная гибкость',
-              30 => 'Выгодно и удобно',
-              365 => 'Доступ на весь год',
-              _ => '${plan.periodDays} дн.',
-            },
+              ? plan.description
+              : switch (plan.periodDays) {
+                  1 => 'Максимальная гибкость',
+                  30 => 'Выгодно и удобно',
+                  365 => 'Доступ на весь год',
+                  _ => '${plan.periodDays} дн.',
+                },
       trailing: '${plan.priceLabel} / ${switch (plan.periodDays) {
         1 => 'день',
         30 => 'мес.',
@@ -496,6 +518,23 @@ class _SubscriptionScreenState extends State<SubscriptionScreen>
                   'Счёт откроется в Telegram (Stars).',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
+              ],
+              if (_checkoutStatus case final String status) ...[
+                const SizedBox(height: 8),
+                Text(
+                  switch (status) {
+                    'SUCCEEDED' => 'Оплата подтверждена',
+                    'REFUNDED' => 'Платёж возвращён',
+                    'FAILED' => 'Оплата не прошла',
+                    _ => 'Ожидаем подтверждение оплаты',
+                  },
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                if (status == 'PENDING')
+                  TextButton(
+                    onPressed: _loadingPayments ? null : _load,
+                    child: const Text('Обновить статус оплаты'),
+                  ),
               ],
               const SizedBox(height: 18),
               _OfferBanner(
