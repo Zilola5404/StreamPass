@@ -81,6 +81,7 @@ func BuildClientConfig(connectionConfig, relayHost string, relayPort int) (*clie
 		ServerAddr: serverAddr,
 		Auth:       parsed.Auth,
 		TLSConfig:  tlsConfig,
+		QUICConfig: client.QUICConfig{DisableChromeParrot: true},
 		// Always use a ConnFactory so the QUIC UDP underlay can be protected
 		// via VpnService.protect after TUN default route is installed.
 		ConnFactory: &protectedConnFactory{
@@ -172,25 +173,7 @@ func (f *protectedConnFactory) New(addr net.Addr) (net.PacketConn, error) {
 		_ = conn.Close()
 		return nil, fmt.Errorf("protect underlay udp: %w", err)
 	}
-	if f.obfsType == "" {
-		return conn, nil
-	}
-	switch f.obfsType {
-	case "salamander":
-		if f.obfsPass == "" {
-			_ = conn.Close()
-			return nil, fmt.Errorf("salamander obfs requires obfs-password")
-		}
-		ob, err := obfs.NewSalamanderObfuscator([]byte(f.obfsPass))
-		if err != nil {
-			_ = conn.Close()
-			return nil, err
-		}
-		return obfs.WrapPacketConn(conn, ob), nil
-	default:
-		_ = conn.Close()
-		return nil, fmt.Errorf("unsupported obfs type %q", f.obfsType)
-	}
+	return wrapObfs(conn, f.obfsType, f.obfsPass)
 }
 
 func wrapObfs(conn net.PacketConn, obfsType, obfsPass string) (net.PacketConn, error) {
@@ -202,12 +185,12 @@ func wrapObfs(conn net.PacketConn, obfsType, obfsPass string) (net.PacketConn, e
 			_ = conn.Close()
 			return nil, fmt.Errorf("salamander obfs requires obfs-password")
 		}
-		ob, err := obfs.NewSalamanderObfuscator([]byte(obfsPass))
+		wrapped, err := obfs.WrapPacketConnSalamander(conn, []byte(obfsPass))
 		if err != nil {
 			_ = conn.Close()
 			return nil, err
 		}
-		return obfs.WrapPacketConn(conn, ob), nil
+		return wrapped, nil
 	default:
 		_ = conn.Close()
 		return nil, fmt.Errorf("unsupported obfs type %q", obfsType)

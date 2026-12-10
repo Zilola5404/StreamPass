@@ -35,6 +35,7 @@ cfg = {
     "outbounds": [{"name": "v4", "type": "direct", "direct": {"mode": 4}}],
     "resolver": {"type": "udp", "udp": {"addr": "8.8.8.8:53"}},
     "acl": {"file": "/etc/hysteria/relay-egress.acl"},
+    "sniff": {"enable": False},
 }
 if obfs := os.getenv("OBFS_PASSWORD"):
     cfg["obfs"] = {"type": "salamander", "salamander": {"password": obfs}}
