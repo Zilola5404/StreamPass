@@ -1,36 +1,27 @@
-// Command healthmonitor is a small standalone worker: on a timer, it asks
-// the StreamPass backend for every registered relay server (GET
-// /servers/all, including currently-unhealthy ones so recoveries are
-// detected), TCP-probes each one directly, and reports the result back via
-// POST /servers/health.
-//
-// It deliberately does not speak the relay's actual VPN protocol
-// (Reality/Hysteria2/etc) — a successful TCP connect within the timeout is
-// treated as "reachable", which is the right level of check for this
-// worker: it answers "is the network path to this relay alive", not "is
-// the VPN handshake correct". Protocol-level correctness is caught faster
-// by users' own connection attempts than by a generic prober, and keeping
-// this worker protocol-agnostic means it doesn't need to change every time
-// a new relay protocol is added (KISS/YAGNI).
+// Command healthmonitor probes Hysteria TLS and authentication from the
+// monitoring host, then publishes each relay's health and handshake latency.
 package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
+
+	"streampass/backend/internal/infrastructure/hysteria"
 )
 
 type serverDTO struct {
-	ID   string `json:"id"`
-	Host string `json:"host"`
-	Port int    `json:"port"`
+	ID               string  `json:"id"`
+	ConnectionConfig string  `json:"connection_config"`
+	LoadRatio        float64 `json:"load_ratio"`
 }
 
 type healthCheckRequest struct {
@@ -40,94 +31,72 @@ type healthCheckRequest struct {
 	RTTMillis int     `json:"rtt_ms"`
 }
 
+type config struct {
+	backendURL    string
+	adminKey      string
+	checkInterval time.Duration
+	checkTimeout  time.Duration
+	probeBinary   string
+	probeAuth     string
+	stats         *hysteria.Sessions
+	statsRelayID  string
+	maxSessions   int
+}
+
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil)).With(slog.String("module", "healthmonitor"))
-
 	cfg, err := loadConfig()
 	if err != nil {
 		log.Error("invalid configuration", slog.String("error", err.Error()))
 		os.Exit(1)
 	}
-
 	client := &http.Client{Timeout: cfg.checkTimeout + 5*time.Second}
-
-	log.Info("health monitor starting",
-		slog.String("backend_url", cfg.backendURL),
-		slog.Duration("check_interval", cfg.checkInterval),
-		slog.Duration("check_timeout", cfg.checkTimeout),
-	)
+	log.Info("health monitor starting", slog.Duration("check_interval", cfg.checkInterval), slog.Duration("check_timeout", cfg.checkTimeout))
 
 	ticker := time.NewTicker(cfg.checkInterval)
 	defer ticker.Stop()
-
 	runOnce(client, cfg, log)
 	for range ticker.C {
 		runOnce(client, cfg, log)
 	}
 }
 
-type config struct {
-	backendURL    string
-	adminKey      string
-	checkInterval time.Duration
-	checkTimeout  time.Duration
-	// udpOnlyPorts are Hysteria listeners without TCP; a failed TCP probe
-	// must not flip them to unhealthy (region DE/PL/FI ports on shared VPS).
-	udpOnlyPorts map[int]bool
-}
-
 func loadConfig() (config, error) {
-	backendURL := os.Getenv("BACKEND_URL")
-	if backendURL == "" {
-		return config{}, fmt.Errorf("BACKEND_URL must be set")
+	cfg := config{
+		backendURL:    strings.TrimRight(os.Getenv("BACKEND_URL"), "/"),
+		adminKey:      os.Getenv("ADMIN_API_KEY"),
+		checkInterval: envDurationOr("CHECK_INTERVAL", 60*time.Second),
+		checkTimeout:  envDurationOr("CHECK_TIMEOUT", 5*time.Second),
+		probeBinary:   "/relay-probe",
+		probeAuth:     os.Getenv("HEALTH_RELAY_AUTH"),
 	}
-	adminKey := os.Getenv("ADMIN_API_KEY")
-	if adminKey == "" {
-		return config{}, fmt.Errorf("ADMIN_API_KEY must be set")
+	if cfg.backendURL == "" || cfg.adminKey == "" {
+		return config{}, fmt.Errorf("BACKEND_URL and ADMIN_API_KEY must be set")
 	}
-
-	interval := envDurationOr("CHECK_INTERVAL", 60*time.Second)
-	timeout := envDurationOr("CHECK_TIMEOUT", 5*time.Second)
-
-	return config{
-		backendURL:    backendURL,
-		adminKey:      adminKey,
-		checkInterval: interval,
-		checkTimeout:  timeout,
-		udpOnlyPorts:  parseUDPOnlyPorts(os.Getenv("HEALTH_UDP_ONLY_PORTS")),
-	}, nil
-}
-
-func parseUDPOnlyPorts(raw string) map[int]bool {
-	out := map[int]bool{}
-	if strings.TrimSpace(raw) == "" {
-		// Defaults for StreamPass region listeners on the API VPS.
-		raw = "8443,24443,34443"
+	if path := os.Getenv("HEALTH_RELAY_PROBE_BINARY"); path != "" {
+		cfg.probeBinary = path
 	}
-	for _, part := range strings.Split(raw, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
+	if limit := os.Getenv("HEALTH_MAX_RELAY_SESSIONS"); limit != "" {
+		maxSessions, err := strconv.Atoi(limit)
+		cfg.statsRelayID = os.Getenv("HEALTH_STATS_RELAY_ID")
+		if err != nil || maxSessions <= 0 || cfg.statsRelayID == "" {
+			return config{}, fmt.Errorf("health load requires a positive capacity and a relay ID")
 		}
-		n, err := strconv.Atoi(part)
+		cfg.maxSessions = maxSessions
+		cfg.stats, err = hysteria.NewSessions(os.Getenv("RELAY_STATS_URL"), os.Getenv("RELAY_STATS_SECRET"), nil)
 		if err != nil {
-			continue
+			return config{}, err
 		}
-		out[n] = true
 	}
-	return out
+	return cfg, nil
 }
 
-func envDurationOr(key string, def time.Duration) time.Duration {
-	v := os.Getenv(key)
-	if v == "" {
-		return def
+func envDurationOr(key string, fallback time.Duration) time.Duration {
+	duration, err := time.ParseDuration(os.Getenv(key))
+	if err != nil || duration <= 0 {
+		return fallback
 	}
-	d, err := time.ParseDuration(v)
-	if err != nil {
-		return def
-	}
-	return d
+	return duration
 }
 
 func runOnce(client *http.Client, cfg config, log *slog.Logger) {
@@ -136,30 +105,25 @@ func runOnce(client *http.Client, cfg config, log *slog.Logger) {
 		log.Error("failed to fetch server list", slog.String("error", err.Error()))
 		return
 	}
-
-	log.Info("checking servers", slog.Int("count", len(servers)))
-
 	for _, srv := range servers {
-		healthy, rttMillis := probeTCP(srv.Host, srv.Port, cfg.checkTimeout)
-		if !healthy && cfg.udpOnlyPorts[srv.Port] {
-			log.Info("skip unhealthy flip for udp-only port",
-				slog.String("server_id", srv.ID),
-				slog.Int("port", srv.Port),
-			)
+		healthy, rttMillis := probeHysteria(srv.ConnectionConfig, cfg)
+		loadRatio := srv.LoadRatio
+		if cfg.stats != nil && srv.ID == cfg.statsRelayID {
+			ctx, cancel := context.WithTimeout(context.Background(), cfg.checkTimeout)
+			count, err := cfg.stats.OnlineCount(ctx)
+			cancel()
+			if err == nil {
+				loadRatio = min(1, float64(count)/float64(cfg.maxSessions))
+			} else {
+				log.Warn("relay load check failed", slog.String("server_id", srv.ID))
+			}
+		}
+		result := healthCheckRequest{ID: srv.ID, Healthy: healthy, RTTMillis: rttMillis, LoadRatio: loadRatio}
+		if err := reportHealth(client, cfg, result); err != nil {
+			log.Error("failed to report health", slog.String("server_id", srv.ID), slog.String("error", err.Error()))
 			continue
 		}
-
-		if err := reportHealth(client, cfg, srv.ID, healthy, rttMillis); err != nil {
-			log.Error("failed to report health",
-				slog.String("server_id", srv.ID), slog.String("error", err.Error()))
-			continue
-		}
-
-		log.Info("checked server",
-			slog.String("server_id", srv.ID),
-			slog.Bool("healthy", healthy),
-			slog.Int("rtt_ms", rttMillis),
-		)
+		log.Info("checked server", slog.String("server_id", srv.ID), slog.Bool("healthy", healthy), slog.Int("rtt_ms", rttMillis))
 	}
 }
 
@@ -169,17 +133,14 @@ func fetchServers(client *http.Client, cfg config) ([]serverDTO, error) {
 		return nil, err
 	}
 	req.Header.Set("X-Admin-Key", cfg.adminKey)
-
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("unexpected status %d from GET /servers/all", resp.StatusCode)
 	}
-
 	var servers []serverDTO
 	if err := json.NewDecoder(resp.Body).Decode(&servers); err != nil {
 		return nil, fmt.Errorf("failed to decode server list: %w", err)
@@ -187,44 +148,47 @@ func fetchServers(client *http.Client, cfg config) ([]serverDTO, error) {
 	return servers, nil
 }
 
-func probeTCP(host string, port int, timeout time.Duration) (healthy bool, rttMillis int) {
-	addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
-	start := time.Now()
-
-	conn, err := net.DialTimeout("tcp", addr, timeout)
-	elapsed := time.Since(start)
-
-	if err != nil {
-		return false, int(elapsed.Milliseconds())
+func probeHysteria(connectionConfig string, cfg config) (bool, int) {
+	if connectionConfig == "" {
+		return false, 0
 	}
-	conn.Close()
-	return true, int(elapsed.Milliseconds())
+	payload, err := json.Marshal(map[string]string{
+		"connection_config": connectionConfig, "auth": cfg.probeAuth,
+	})
+	if err != nil {
+		return false, 0
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), cfg.checkTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, cfg.probeBinary)
+	cmd.Stdin = bytes.NewReader(payload)
+	result, err := cmd.Output()
+	if err != nil {
+		return false, 0
+	}
+	rtt, err := strconv.Atoi(strings.TrimSpace(string(result)))
+	if err != nil || rtt < 1 {
+		return false, 0
+	}
+	return true, rtt
 }
 
-func reportHealth(client *http.Client, cfg config, id string, healthy bool, rttMillis int) error {
-	body, err := json.Marshal(healthCheckRequest{
-		ID:        id,
-		Healthy:   healthy,
-		LoadRatio: 0,
-		RTTMillis: rttMillis,
-	})
+func reportHealth(client *http.Client, cfg config, result healthCheckRequest) error {
+	body, err := json.Marshal(result)
 	if err != nil {
 		return err
 	}
-
 	req, err := http.NewRequest(http.MethodPost, cfg.backendURL+"/api/v1/servers/health", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Admin-Key", cfg.adminKey)
-
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-
 	if resp.StatusCode != http.StatusNoContent {
 		return fmt.Errorf("unexpected status %d from POST /servers/health", resp.StatusCode)
 	}

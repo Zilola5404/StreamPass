@@ -90,7 +90,13 @@ services:
       ADMIN_API_KEY: ${ADMIN_API_KEY:?set ADMIN_API_KEY in .env}
       CHECK_INTERVAL: 60s
       CHECK_TIMEOUT: 5s
-      HEALTH_UDP_ONLY_PORTS: "8443,24443,34443"
+      HEALTH_RELAY_AUTH: ${HEALTH_RELAY_AUTH:-}
+      HEALTH_STATS_RELAY_ID: ${HEALTH_STATS_RELAY_ID:-}
+      HEALTH_MAX_RELAY_SESSIONS: ${HEALTH_MAX_RELAY_SESSIONS:-}
+      RELAY_STATS_URL: ${RELAY_STATS_URL:-}
+      RELAY_STATS_SECRET: ${RELAY_STATS_SECRET:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped

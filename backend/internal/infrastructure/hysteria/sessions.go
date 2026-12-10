@@ -62,13 +62,8 @@ func (s *Sessions) Run(ctx context.Context, log *logger.Logger) {
 // Reconcile disconnects only sessions whose status was conclusively revoked.
 // On a database error it leaves the current session alone and retries later.
 func (s *Sessions) Reconcile(ctx context.Context) error {
-	list, err := s.request(ctx, http.MethodGet, "/online", nil)
+	online, err := s.online(ctx)
 	if err != nil {
-		return err
-	}
-	defer list.Close()
-	var online map[string]int
-	if err := json.NewDecoder(io.LimitReader(list, 1<<20)).Decode(&online); err != nil {
 		return err
 	}
 	var revoked []string
@@ -96,6 +91,31 @@ func (s *Sessions) Reconcile(ctx context.Context) error {
 	}
 	result.Close()
 	return lookupErr
+}
+
+func (s *Sessions) OnlineCount(ctx context.Context) (int, error) {
+	online, err := s.online(ctx)
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, connections := range online {
+		if connections > 0 {
+			count += connections
+		}
+	}
+	return count, nil
+}
+
+func (s *Sessions) online(ctx context.Context) (map[string]int, error) {
+	list, err := s.request(ctx, http.MethodGet, "/online", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer list.Close()
+	var online map[string]int
+	err = json.NewDecoder(io.LimitReader(list, 1<<20)).Decode(&online)
+	return online, err
 }
 
 func (s *Sessions) request(ctx context.Context, method, path string, body []byte) (io.ReadCloser, error) {
