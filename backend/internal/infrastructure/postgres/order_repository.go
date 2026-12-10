@@ -118,3 +118,16 @@ func (r *OrderRepository) SaveCheckoutURL(ctx context.Context, id, url string) e
 	_, err := r.db.ExecContext(ctx, `UPDATE orders SET checkout_url = $2 WHERE id = $1`, id, url)
 	return err
 }
+
+// ReleaseCheckout relinquishes an unpublished checkout and closes any draft invoice.
+func (r *OrderRepository) ReleaseCheckout(ctx context.Context, id string) error {
+	_, err := r.db.ExecContext(ctx, `WITH released AS (
+		UPDATE orders SET checkout_started = false
+		WHERE id = $1 AND status = $2 AND checkout_started AND checkout_url = ''
+		RETURNING id
+	)
+	UPDATE payments SET status = $3
+	WHERE order_id IN (SELECT id FROM released) AND provider = 'telegram' AND status = $4`,
+		id, subscription.OrderPending, subscription.PaymentFailed, subscription.PaymentPending)
+	return err
+}

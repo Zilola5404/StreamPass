@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/docker/go-connections/nat"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
@@ -56,6 +57,10 @@ func StartPostgres(t *testing.T) *sql.DB {
 	t.Helper()
 	RequireDocker(t)
 	ctx := context.Background()
+	connectionString := func(host string, port nat.Port) string {
+		return fmt.Sprintf("host=%s port=%s user=streampass password=streampass dbname=streampass sslmode=disable",
+			host, port.Port())
+	}
 
 	req := testcontainers.ContainerRequest{
 		Image:        "postgres:16-alpine",
@@ -65,7 +70,7 @@ func StartPostgres(t *testing.T) *sql.DB {
 			"POSTGRES_PASSWORD": "streampass",
 			"POSTGRES_DB":       "streampass",
 		},
-		WaitingFor: wait.ForListeningPort("5432/tcp").WithStartupTimeout(60 * time.Second),
+		WaitingFor: wait.ForSQL("5432/tcp", "postgres", connectionString).WithStartupTimeout(60 * time.Second),
 	}
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: req,
@@ -86,13 +91,8 @@ func StartPostgres(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatalf("postgres port: %v", err)
 	}
-	dsn := fmt.Sprintf(
-		"host=%s port=%s user=streampass password=streampass dbname=streampass sslmode=disable",
-		host, port.Port(),
-	)
-
 	db, err := postgres.Open(postgres.PoolConfig{
-		DSN:             dsn,
+		DSN:             connectionString(host, port),
 		MaxOpenConns:    5,
 		MaxIdleConns:    2,
 		ConnMaxLifetime: time.Minute,

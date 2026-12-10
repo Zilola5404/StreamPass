@@ -7,8 +7,12 @@ package billing
 
 import (
 	"context"
+	"errors"
 	"time"
 )
+
+// ErrCheckoutRejected signals a definite provider rejection before payment creation.
+var ErrCheckoutRejected = errors.New("provider rejected payment creation")
 
 // PaymentStatus is the provider-agnostic result of checking a payment.
 type PaymentStatus string

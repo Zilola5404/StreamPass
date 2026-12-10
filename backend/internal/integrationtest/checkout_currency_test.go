@@ -34,4 +34,35 @@ func TestResumeCheckoutUsesOrderCurrency(t *testing.T) {
 	if old.ID == current.ID || current.Currency != "XTR" || current.AmountRUB != 499 || retry.ID != current.ID || retry.AmountRUB != current.AmountRUB {
 		t.Fatalf("unexpected checkout reuse: old=%+v current=%+v retry=%+v", old, current, retry)
 	}
+	if _, claimed, err := orders.ClaimCheckout(ctx, current.ID); err != nil || !claimed {
+		t.Fatalf("claim checkout: %v, %v", claimed, err)
+	}
+	payments := postgres.NewPaymentRepository(db)
+	if err := payments.Create(ctx, &subscription.Payment{
+		ID: "draft", ProviderID: "draft", UserID: string(account.ID), OrderID: current.ID,
+		AmountRUB: current.AmountRUB, PeriodDays: 30, Status: subscription.PaymentPending,
+		Provider: "telegram", Currency: "XTR", Tariff: current.PlanCode, CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := orders.ReleaseCheckout(ctx, current.ID); err != nil {
+		t.Fatal(err)
+	}
+	draft, err := payments.FindByID(ctx, "draft")
+	if err != nil || draft.Status != subscription.PaymentFailed {
+		t.Fatalf("unpublished invoice was not canceled: %+v, %v", draft, err)
+	}
+	if _, claimed, err := orders.ClaimCheckout(ctx, current.ID); err != nil || !claimed {
+		t.Fatalf("retry checkout: %v, %v", claimed, err)
+	}
+	const published = "https://example.test/checkout"
+	if err := orders.SaveCheckoutURL(ctx, current.ID, published); err != nil {
+		t.Fatal(err)
+	}
+	if err := orders.ReleaseCheckout(ctx, current.ID); err != nil {
+		t.Fatal(err)
+	}
+	if url, claimed, err := orders.ClaimCheckout(ctx, current.ID); err != nil || claimed || url != published {
+		t.Fatalf("published checkout changed: %q, %v, %v", url, claimed, err)
+	}
 }

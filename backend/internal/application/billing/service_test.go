@@ -120,6 +120,11 @@ func (m *memOrders) SaveCheckoutURL(_ context.Context, id, url string) error {
 	return nil
 }
 
+func (m *memOrders) ReleaseCheckout(_ context.Context, id string) error {
+	delete(m.checkout, id)
+	return nil
+}
+
 func (m *memOrders) MarkPaidIfPending(_ context.Context, id string) (bool, error) {
 	o, ok := m.byID[id]
 	if !ok {
@@ -182,12 +187,16 @@ func (m *memUsersBilling) UpdatePasswordHash(context.Context, user.ID, string, t
 func (m *memUsersBilling) Delete(context.Context, user.ID) error { return nil }
 
 type fakeProvider struct {
-	status  billing.PaymentStatus
-	creates int
+	status    billing.PaymentStatus
+	creates   int
+	createErr error
 }
 
 func (f *fakeProvider) CreatePayment(context.Context, string, int64, string) (string, string, error) {
 	f.creates++
+	if f.createErr != nil {
+		return "", "", f.createErr
+	}
 	return "prov-1", "https://pay.example/1", nil
 }
 func (f *fakeProvider) FetchPaymentStatus(context.Context, string) (billing.PaymentStatus, error) {
@@ -325,5 +334,36 @@ func TestCheckoutReusesOrderLink(t *testing.T) {
 	}
 	if provider.creates != 1 {
 		t.Fatalf("created %d provider payments", provider.creates)
+	}
+}
+
+func TestCheckoutReleasesOnlyConfirmedProviderRejection(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		failure error
+		calls   int
+	}{
+		{"confirmed rejection", billing.ErrCheckoutRejected, 2},
+		{"unknown outcome", context.DeadlineExceeded, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			provider := &fakeProvider{createErr: tc.failure}
+			svc := billing.NewService(&memUsersBilling{u: &user.User{ID: "u1"}}, newMemPay(), newMemOrders(), provider,
+				[]billing.Plan{{Code: "personal_basic", Title: "Basic", AmountRUB: 299, PeriodDays: 30}},
+				fixedClock{t: time.Now()}, logger.New("test", "error"))
+			order, err := svc.CreateOrder(ctx, "u1", "personal_basic")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.CreatePaymentForOrder(ctx, "u1", "", order.ID); err == nil {
+				t.Fatal("expected provider error")
+			}
+			provider.createErr = nil
+			_, err = svc.CreatePaymentForOrder(ctx, "u1", "", order.ID)
+			if provider.creates != tc.calls || (err == nil) != (tc.calls == 2) {
+				t.Fatalf("retry called provider %d times, error: %v", provider.creates, err)
+			}
+		})
 	}
 }

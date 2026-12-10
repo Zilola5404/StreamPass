@@ -2,6 +2,7 @@ package billing
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -247,7 +248,17 @@ func (s *Service) CreatePaymentForOrder(ctx context.Context, userID user.ID, pla
 	}
 	url, err = s.startCheckout(ctx, userID, plan, orderID)
 	if err != nil {
-		s.log.Info(ctx, "checkout needs reconciliation", slog.String("order_id", orderID))
+		// Telegram links are only shared after SaveCheckoutURL succeeds, so an
+		// invoice from this failed call could never have been offered for payment.
+		if s.telegram != nil || errors.Is(err, ErrCheckoutRejected) {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if releaseErr := s.orders.ReleaseCheckout(cleanupCtx, orderID); releaseErr != nil {
+				s.log.Error(cleanupCtx, releaseErr, slog.String("order_id", orderID))
+			}
+		} else {
+			s.log.Info(ctx, "checkout needs reconciliation", slog.String("order_id", orderID))
+		}
 		return "", err
 	}
 	if err := s.orders.SaveCheckoutURL(ctx, orderID, url); err != nil {
@@ -288,6 +299,9 @@ func (s *Service) startCheckout(ctx context.Context, userID user.ID, plan Plan, 
 			return "", apperrors.Wrap(apperrors.CodeInternal, "failed to record pending payment", err)
 		}
 		link, err := s.telegram.CreateInvoiceForPayment(ctx, paymentID, plan.Title, int(amount))
+		if err == nil && link == "" {
+			err = errors.New("telegram returned an empty invoice link")
+		}
 		if err != nil {
 			s.log.Error(ctx, err)
 			return "", apperrors.Wrap(apperrors.CodePaymentFailed, "failed to create telegram invoice", err)

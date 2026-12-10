@@ -98,7 +98,7 @@ type createResp struct {
 // CreatePayment implements billing.PaymentProvider.
 func (p *Provider) CreatePayment(ctx context.Context, userID string, amountRUB int64, description string) (string, string, error) {
 	if !p.Enabled() {
-		return "", "", apperrors.New(apperrors.CodePaymentFailed, "platega is not configured")
+		return "", "", apperrors.Wrap(apperrors.CodePaymentFailed, "platega is not configured", billing.ErrCheckoutRejected)
 	}
 	var body createBody
 	body.PaymentMethod = p.paymentMethod
@@ -125,8 +125,13 @@ func (p *Provider) CreatePayment(ctx context.Context, userID string, amountRUB i
 	defer res.Body.Close()
 	b, _ := io.ReadAll(res.Body)
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return "", "", apperrors.New(apperrors.CodePaymentFailed, "platega create rejected").
-			WithDetails(map[string]any{"status": res.StatusCode, "body": truncate(string(b), 200)})
+		var cause error
+		switch res.StatusCode {
+		case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusUnprocessableEntity:
+			cause = billing.ErrCheckoutRejected
+		}
+		return "", "", apperrors.Wrap(apperrors.CodePaymentFailed, "platega create rejected", cause).
+			WithDetails(map[string]any{"status": res.StatusCode})
 	}
 	var out createResp
 	if err := json.Unmarshal(b, &out); err != nil {
@@ -187,11 +192,4 @@ func (p *Provider) VerifyCallbackHeaders(merchantID, secret string) bool {
 	merchantMatches := subtle.ConstantTimeCompare([]byte(merchantID), []byte(p.merchantID))
 	secretMatches := subtle.ConstantTimeCompare([]byte(secret), []byte(p.secret))
 	return merchantMatches&secretMatches == 1
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
 }
