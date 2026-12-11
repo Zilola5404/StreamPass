@@ -79,15 +79,28 @@ func TestPersonalRelayAccessFollowsEntitlementAndPassword(t *testing.T) {
 	}
 	oldCredential := string(account.ID) + ":" + password
 	session := authenticate(oldCredential, true)
+	secondSession := authenticate(oldCredential, true)
+	if session == "" || secondSession == "" || session == secondSession {
+		t.Fatal("each connection must have a distinct Traffic Stats ID")
+	}
 	authenticate("old-shared-value", false)
 
 	ctx := context.Background()
+	if allowed, err := access.SessionAllowed(ctx, secondSession); err != nil || !allowed {
+		t.Fatalf("valid second session was rejected: %v, %v", allowed, err)
+	}
+	if allowed, err := access.SessionAllowed(ctx, secondSession+"modified"); err != nil || allowed {
+		t.Fatalf("session nonce modification was accepted: %v, %v", allowed, err)
+	}
 	if err := users.UpdatePasswordHash(ctx, account.ID, "changed", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	authenticate(oldCredential, false)
 	if allowed, err := access.SessionAllowed(ctx, session); err != nil || allowed {
 		t.Fatalf("session survived password change: %v, %v", allowed, err)
+	}
+	if allowed, err := access.SessionAllowed(ctx, secondSession); err != nil || allowed {
+		t.Fatalf("second session survived password change: %v, %v", allowed, err)
 	}
 	current, err := access.Credential(ctx, account.ID)
 	if err != nil {

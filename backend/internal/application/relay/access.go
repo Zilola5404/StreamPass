@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -44,18 +45,28 @@ func (a *Access) Credential(ctx context.Context, id user.ID) (string, error) {
 	return a.digest(u, "credential"), nil
 }
 
-// Authenticate returns an opaque session version alongside the account ID.
-// The version lets the relay discard connections made before a password reset.
+// Authenticate returns a distinct Traffic Stats ID for each connection.
+// Hysteria consumes a pending kick when the first connection with that ID
+// next sends or receives traffic.
 func (a *Access) Authenticate(ctx context.Context, credential string) (string, error) {
 	u, err := a.match(ctx, credential, "credential")
 	if err != nil || u == nil {
 		return "", err
 	}
-	return string(u.ID) + ":" + a.digest(u, "session"), nil
+	nonce := rand.Text()
+	return string(u.ID) + ":" + a.digest(u, "session:"+nonce) + ":" + nonce, nil
 }
 
 func (a *Access) SessionAllowed(ctx context.Context, id string) (bool, error) {
-	u, err := a.match(ctx, id, "session")
+	presented, purpose := id, "session"
+	if parts := strings.SplitN(id, ":", 3); len(parts) == 3 {
+		if len(parts[2]) == 0 || len(parts[2]) > 128 {
+			return false, nil
+		}
+		presented = parts[0] + ":" + parts[1]
+		purpose += ":" + parts[2]
+	}
+	u, err := a.match(ctx, presented, purpose)
 	return u != nil, err
 }
 
