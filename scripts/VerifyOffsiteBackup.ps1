@@ -2,11 +2,12 @@
 # Usage:
 #   $env:STREAMPASS_SSH_KEY = "C:\Users\me\.ssh\id_rsa"
 #   .\scripts\VerifyOffsiteBackup.ps1
-#   .\scripts\VerifyOffsiteBackup.ps1 -PrimaryHost 212.43.156.33 -SecondaryHost 212.43.157.167
+#   .\scripts\VerifyOffsiteBackup.ps1 -SecondaryHost backup.example.org
 
 param(
-    [string]$PrimaryHost = "212.43.156.33",
-    [string]$SecondaryHost = "212.43.157.167",
+    [string]$PrimaryHost = "194.150.220.106",
+    [Parameter(Mandatory = $true)]
+    [string]$SecondaryHost,
     [string]$User = "root",
     [string]$KeyPath = "",
     [string]$Password = ""
@@ -63,9 +64,9 @@ try {
 }
 
 try {
-    $encList = Invoke-Remote $SecondaryHost "ls -1 /var/backups/streampass/streampass_*.sql.gz.enc 2>/dev/null | tail -n 3 || true"
+    $encList = Invoke-Remote $SecondaryHost "find -L /var/backups/streampass/streampass_latest.sql.gz.enc -type f -size +0c -mmin -2160 -print 2>/dev/null"
     if ($encList -match "\.enc") { Step-Pass "secondary .enc files present"; Write-Host $encList }
-    else { Step-Fail "secondary .enc" "no encrypted dumps on $SecondaryHost" }
+    else { Step-Fail "secondary .enc" "no recent encrypted dump on $SecondaryHost" }
 } catch {
     Step-Fail "secondary .enc" $_.Exception.Message
 }

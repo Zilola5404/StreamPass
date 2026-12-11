@@ -2,10 +2,10 @@
 # Usage:
 #   $env:STREAMPASS_SSH_KEY = "C:\Users\me\.ssh\id_rsa"
 #   .\scripts\PullBackupsOffsite.ps1
-#   .\scripts\PullBackupsOffsite.ps1 -RemoteHost 212.43.156.33 -LocalDir C:\Backups\StreamPass
+#   .\scripts\PullBackupsOffsite.ps1 -RemoteHost 194.150.220.106 -LocalDir C:\Backups\StreamPass
 
 param(
-    [string]$RemoteHost = "212.43.156.33",
+    [string]$RemoteHost = "194.150.220.106",
     [string]$User = "root",
     [string]$RemoteDir = "/var/backups/streampass",
     [string]$LocalDir = "",

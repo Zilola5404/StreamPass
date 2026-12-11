@@ -1,6 +1,6 @@
 # StreamPass — Backup & Recovery
 
-> Дата: 2026-08-06 | BL-033 Done · BL-035 Off-site Done
+> Состояние внешнего резервирования проверяется отдельно для действующего VPS.
 
 ---
 
@@ -9,8 +9,8 @@
 | Component | Backup | Status |
 |-----------|--------|--------|
 | PostgreSQL | Daily cron + gzip dumps | ✅ Automated (BL-033) |
-| PostgreSQL off-site | AES encrypt → second host `212.43.157.167` | ✅ BL-035 (03:15 UTC) |
-| Redis | No persistence (no save/AOF) | Sessions ephemeral |
+| PostgreSQL off-site | Encrypted copy to a separate server | Configure `OFFSITE_SSH` |
+| Redis | Compose config enables AOF on a persistent volume | Verify and migrate the live instance during deployment |
 | Caddy certs | Docker volume `caddy_data` | Auto-renewed by Caddy |
 | Code | Git repository | ✅ Remote on origin/main |
 | .env secrets | Manual | ⚠️ Not in git (by design) |
@@ -45,17 +45,18 @@ bash scripts/install-offsite-backup-cron.sh
 
 # One-shot: encrypt → local mirror + scp to OFFSITE_SSH
 BACKUP_ENCRYPT_KEY=... OFFSITE_DIR=/var/backups/streampass-offsite \
-  OFFSITE_SSH=root@212.43.157.167:/var/backups/streampass \
+  OFFSITE_SSH=backup@backup.example.org:/var/backups/streampass \
   bash scripts/backup-offsite.sh
 
 # From operator PC (third copy):
 .\scripts\PullBackupsOffsite.ps1   # prefers STREAMPASS_SSH_KEY, else STREAMPASS_SSH_PASSWORD
-.\scripts\VerifyOffsiteBackup.ps1  # cron + offsite.log + .enc on secondary (needs SSH)
+.\scripts\VerifyOffsiteBackup.ps1 -SecondaryHost backup.example.org
 ```
 
-Prod wiring:
-- Primary `212.43.156.33`: dump 03:00, encrypt+scp 03:15
-- Secondary `212.43.157.167`: `/var/backups/streampass/*.sql.gz.enc`
+On the primary `194.150.220.106`, set `OFFSITE_SSH` in the private `.env` and add the secondary server's verified SSH host key to `known_hosts`. The backup is published on the secondary only after checksum validation. Failures are also reported under `streampass-backup` in the system journal.
+
+- Primary `194.150.220.106`: proposed dump at 03:00, encrypted copy at 03:15
+- Secondary server: `/var/backups/streampass/*.sql.gz.enc`
 - Operator PC: `backups/offsite/` (gitignored)
 
 ### Local / Windows
@@ -78,9 +79,7 @@ Restore stops `backend` + `healthmonitor`, recreates the DB, loads the dump, the
 
 ## Redis Recovery
 
-Redis configured with `--save ""` and `--appendonly no`.  
-**Impact:** All sessions lost on Redis restart. Users must re-login.  
-**Acceptable for MVP.** For production: enable AOF or RDB.
+The Compose configuration enables AOF with a persistent volume. Before recreating the live Redis container, verify its current files and move them into the persistent volume.
 
 ---
 

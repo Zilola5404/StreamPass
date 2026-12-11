@@ -4,12 +4,13 @@
 #
 # Usage on primary VPS (as root):
 #   bash scripts/install-offsite-backup-cron.sh
-#   OFFSITE_SSH=root@212.43.157.167:/var/backups/streampass bash scripts/install-offsite-backup-cron.sh
+#   Set OFFSITE_SSH=backup@example.org:/var/backups/streampass in .env before running.
 #
-# Requires in /root/StreamPass/.env (or environment):
+# Requires in /root/StreamPass/.env:
 #   BACKUP_ENCRYPT_KEY=...   # long random secret
 # Optional:
 #   OFFSITE_DIR=/var/backups/streampass-offsite   # encrypted local mirror
+# Required for the scheduled job:
 #   OFFSITE_SSH=user@host:/path                  # true off-box copy via scp
 
 set -euo pipefail
@@ -17,37 +18,38 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/streampass}"
 OFFSITE_DIR="${OFFSITE_DIR:-/var/backups/streampass-offsite}"
-OFFSITE_SSH="${OFFSITE_SSH:-}"
 CRON_HOUR="${CRON_HOUR:-3}"
 CRON_MIN="${CRON_MIN:-15}"
 CRON_MARKER="# streampass-offsite-backup"
 ENV_FILE="${ENV_FILE:-$ROOT/.env}"
 
-chmod +x "$ROOT/scripts/backup-postgres.sh" \
-  "$ROOT/scripts/backup-offsite.sh" \
-  "$ROOT/scripts/restore-postgres.sh" \
-  "$ROOT/scripts/install-backup-cron.sh" \
-  "$ROOT/scripts/install-offsite-backup-cron.sh" 2>/dev/null || true
-
-mkdir -p "$BACKUP_DIR" "$OFFSITE_DIR"
-chmod 700 "$BACKUP_DIR" "$OFFSITE_DIR"
-
-if [[ -f "$ENV_FILE" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  . "$ENV_FILE"
-  set +a
+if [[ ! -r "$ENV_FILE" ]]; then
+  echo "ERROR: create the scheduled job configuration at $ENV_FILE" >&2
+  exit 1
 fi
+unset BACKUP_ENCRYPT_KEY OFFSITE_SSH
+set -a
+# shellcheck disable=SC1090
+. "$ENV_FILE"
+set +a
 
 if [[ -z "${BACKUP_ENCRYPT_KEY:-}" ]]; then
   echo "ERROR: BACKUP_ENCRYPT_KEY missing (set in $ENV_FILE)" >&2
   exit 1
 fi
-
-# Prefer env override for OFFSITE_SSH; else keep .env value.
-if [[ -n "${OFFSITE_SSH}" ]]; then
-  export OFFSITE_SSH
+if [[ -z "${OFFSITE_SSH:-}" ]]; then
+  echo "ERROR: OFFSITE_SSH must point to a separate backup server" >&2
+  exit 1
 fi
+
+chmod +x "$ROOT/scripts/backup-postgres.sh" \
+  "$ROOT/scripts/backup-offsite.sh" \
+  "$ROOT/scripts/restore-postgres.sh" \
+  "$ROOT/scripts/install-backup-cron.sh" \
+  "$ROOT/scripts/install-offsite-backup-cron.sh"
+mkdir -p "$BACKUP_DIR" "$OFFSITE_DIR"
+chmod 700 "$BACKUP_DIR" "$OFFSITE_DIR"
+
 export BACKUP_DIR OFFSITE_DIR BACKUP_ENCRYPT_KEY
 
 echo "Running local Postgres dump..."

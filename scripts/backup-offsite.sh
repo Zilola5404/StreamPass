@@ -9,7 +9,6 @@
 
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/streampass}"
 OFFSITE_DIR="${OFFSITE_DIR:-}"
 OFFSITE_SSH="${OFFSITE_SSH:-}"
@@ -17,6 +16,17 @@ KEY="${BACKUP_ENCRYPT_KEY:-}"
 LOG="${BACKUP_DIR}/offsite.log"
 
 log() { echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $*" | tee -a "$LOG"; }
+
+umask 077
+enc=""
+cleanup() {
+  local code=$?
+  if [[ -n "$enc" ]]; then rm -f -- "$enc"; fi
+  if (( code != 0 )); then
+    logger -p daemon.err -t streampass-backup "Encrypted PostgreSQL backup failed (exit $code)" || true
+  fi
+}
+trap cleanup EXIT
 
 if [[ -z "$KEY" ]]; then
   log "ERROR: set BACKUP_ENCRYPT_KEY (long random string)"
@@ -34,7 +44,7 @@ if [[ ! -f "$src" ]]; then
 fi
 
 ts="$(date -u +%Y%m%d_%H%M%S)"
-enc="/tmp/streampass_${ts}.sql.gz.enc"
+enc="$(mktemp "${TMPDIR:-/tmp}/streampass-backup.XXXXXXXX")"
 export BACKUP_ENCRYPT_KEY="$KEY"
 openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:BACKUP_ENCRYPT_KEY -in "$src" -out "$enc"
 log "Encrypted $(du -h "$enc" | awk '{print $1}')"
@@ -49,20 +59,25 @@ if [[ -n "$OFFSITE_DIR" ]]; then
 fi
 
 if [[ -n "$OFFSITE_SSH" ]]; then
-  # OFFSITE_SSH is user@host:/dir — ensure remote directory exists when possible.
   remote_host="${OFFSITE_SSH%%:*}"
   remote_path="${OFFSITE_SSH#*:}"
-  if [[ -n "$remote_host" && -n "$remote_path" && "$remote_path" != "$OFFSITE_SSH" ]]; then
-    ssh -o StrictHostKeyChecking=accept-new -o BatchMode=yes "$remote_host" \
-      "mkdir -p '$remote_path' && chmod 700 '$remote_path'" || \
-      log "WARN: could not mkdir on remote (will still try scp)"
+  if [[ ! "$remote_host" =~ ^[a-zA-Z0-9][a-zA-Z0-9_@.-]*$ || ! "$remote_path" =~ ^/[a-zA-Z0-9_./-]+$ ]]; then
+    log "ERROR: OFFSITE_SSH must be user@host:/absolute/path"
+    exit 1
   fi
-  scp -o StrictHostKeyChecking=accept-new "$enc" "$OFFSITE_SSH/streampass_${ts}.sql.gz.enc"
-  # Keep a stable latest name on the remote when ssh works.
-  ssh -o StrictHostKeyChecking=accept-new -o BatchMode=yes "$remote_host" \
-    "ln -sfn 'streampass_${ts}.sql.gz.enc' '$remote_path/streampass_latest.sql.gz.enc'" 2>/dev/null || true
+  ssh_options=(-o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=10)
+  name="streampass_${ts}.sql.gz.enc"
+  upload="${name}.$(basename "$enc").part"
+  checksum="$(sha256sum "$enc")"
+  checksum="${checksum%% *}"
+  ssh "${ssh_options[@]}" "$remote_host" "umask 077; mkdir -p '$remote_path' && chmod 700 '$remote_path'"
+  if ! scp "${ssh_options[@]}" "$enc" "$OFFSITE_SSH/$upload" ||
+     ! ssh "${ssh_options[@]}" "$remote_host" \
+        "cd '$remote_path' && printf '%s  %s\n' '$checksum' '$upload' | sha256sum -c - && mv -- '$upload' '$name' && ln -sfn '$name' streampass_latest.sql.gz.enc"; then
+    ssh "${ssh_options[@]}" "$remote_host" "rm -f -- '$remote_path/$upload'" || true
+    exit 1
+  fi
   log "Uploaded to OFFSITE_SSH=$OFFSITE_SSH"
 fi
 
-rm -f "$enc"
 log "OK offsite sync"
