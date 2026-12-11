@@ -115,8 +115,10 @@ jobs:
 
           token = os.environ.get("TELEGRAM_ALERT_TOKEN", "").strip()
           chat = os.environ.get("TELEGRAM_ALERT_CHAT_ID", "").strip()
-          if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token) or not re.fullmatch(r"-?[0-9]+", chat):
-              sys.exit("Configure the Telegram bot token and numeric chat ID in Actions secrets.")
+          if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token):
+              sys.exit("STREAMPASS_ALERT_TELEGRAM_TOKEN must contain the complete BotFather token.")
+          if not re.fullmatch(r"-?[0-9]+", chat):
+              sys.exit("STREAMPASS_ALERT_TELEGRAM_CHAT_ID must contain the numeric ID of the recipient chat.")
           if int(chat) == int(token.split(":", 1)[0]):
               sys.exit("The configured chat ID is the bot's own ID. Use the recipient's chat ID.")
 
