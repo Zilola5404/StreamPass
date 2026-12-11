@@ -117,6 +117,8 @@ jobs:
           chat = os.environ.get("TELEGRAM_ALERT_CHAT_ID", "").strip()
           if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token) or not re.fullmatch(r"-?[0-9]+", chat):
               sys.exit("Configure the Telegram bot token and numeric chat ID in Actions secrets.")
+          if int(chat) == int(token.split(":", 1)[0]):
+              sys.exit("The configured chat ID is the bot's own ID. Use the recipient's chat ID.")
 
           components = ", ".join(os.environ.get("FAILED_COMPONENTS", "").split(",")).strip()
           heading = ("StreamPass — тестовое оповещение"
@@ -134,10 +136,14 @@ jobs:
                   result = json.load(response)
           except HTTPError as err:
               try:
-                  reason = json.loads(err.read(4096)).get("description", "").lower()
+                  error_body = json.loads(err.read(4096))
+                  reason = error_body.get("description", "").lower()
               except (OSError, ValueError, AttributeError, TypeError):
-                  reason = ""
+                  sys.exit(f"Telegram endpoint returned HTTP {err.code} without a Bot API error description.")
               for detail, guidance in (
+                  ("can't send messages to bots", "The configured recipient is another bot."),
+                  ("can't send messages to other bots", "The configured recipient is another bot."),
+                  ("bot to bot", "The configured recipient is another bot."),
                   ("bot was blocked", "The recipient blocked the bot."),
                   ("bot can't initiate conversation", "The recipient has not started a chat with this bot."),
                   ("bot is not a member", "The bot is not a member of the configured chat."),
