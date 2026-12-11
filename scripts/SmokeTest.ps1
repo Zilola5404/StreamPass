@@ -1,11 +1,11 @@
 # StreamPass Smoke Test
 # Usage:
 #   .\scripts\SmokeTest.ps1
-#   .\scripts\SmokeTest.ps1 -BaseUrl https://212-43-156-33.nip.io
-#   .\scripts\SmokeTest.ps1 -BaseUrl https://212-43-156-33.nip.io -AdminKey $env:ADMIN_API_KEY
+#   .\scripts\SmokeTest.ps1 -BaseUrl https://194-150-220-106.nip.io
+#   .\scripts\SmokeTest.ps1 -BaseUrl https://194-150-220-106.nip.io -AdminKey $env:ADMIN_API_KEY
 
 param(
-    [string]$BaseUrl = "https://212-43-156-33.nip.io",
+    [string]$BaseUrl = "https://194-150-220-106.nip.io",
     [string]$AdminKey = ""
 )
 

@@ -5,6 +5,7 @@
 
 param(
     [string]$BaseUrl = "https://194-150-220-106.nip.io",
+    [string]$RelayHost = "194.150.220.106",
     [string]$ApkPath = ""
 )
 
@@ -101,7 +102,7 @@ $tcpPorts = @(8443, 24443)
 foreach ($port in $tcpPorts) {
     try {
         $tcp = New-Object System.Net.Sockets.TcpClient
-        $iar = $tcp.BeginConnect("212.43.156.33", $port, $null, $null)
+        $iar = $tcp.BeginConnect($RelayHost, $port, $null, $null)
         $ok = $iar.AsyncWaitHandle.WaitOne(3000, $false)
         if (-not $ok) {
             $tcp.Close()

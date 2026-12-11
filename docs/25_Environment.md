@@ -85,7 +85,7 @@ All `${VAR}` placeholders resolved from environment at load time.
 
 | Variable | Location | Default |
 |----------|----------|---------|
-| `STREAMPASS_API_URL` | Compile-time (`--dart-define`) | `https://212-43-156-33.nip.io/api/v1` |
+| `STREAMPASS_API_URL` | Compile-time (`--dart-define`) | `https://194-150-220-106.nip.io/api/v1` |
 
 **Build with custom URL:**
 ```bash
@@ -134,7 +134,7 @@ flutter run
 
 | Component | Current | Target |
 |-----------|---------|--------|
-| Domain | `212-43-156-33.nip.io` | `api.streampass.com` (TODO) |
+| Domain | `194-150-220-106.nip.io` | `api.streampass.com` (TODO) |
 | TLS | Caddy auto-HTTPS | Same |
 | VPS | Single server | TODO: HA |
 | Secrets | `.env` file | TODO: secret manager |

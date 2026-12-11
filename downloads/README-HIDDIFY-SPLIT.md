@@ -22,7 +22,7 @@ RU → `direct`, foreign → `proxy`, DNS `ipv4_only`, rule-sets that **exist** 
 - geoip: `https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ru.srs`
 - geosite: `https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ru.srs`
 
-(Local mirrors after deploy: `https://212-43-156-33.nip.io/downloads/rules/…`)
+Replace `RULE_MIRROR_HOST` in the template with an HTTPS host that serves both rule files. The current StreamPass VPS does not publish these mirrors.
 
 Do **not** use `Chocolate4U/.../geosite-ru.srs` — **404**.
 

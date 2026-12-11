@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-API_BASE="${API_BASE:-https://212-43-156-33.nip.io/api/v1}"
+API_BASE="${API_BASE:-https://194-150-220-106.nip.io/api/v1}"
 ADMIN_API_KEY="${ADMIN_API_KEY:?Set ADMIN_API_KEY}"
 
 cat >/tmp/accelerator_rules.json <<'JSON'

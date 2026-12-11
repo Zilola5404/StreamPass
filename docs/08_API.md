@@ -1,6 +1,7 @@
 # StreamPass — API Reference
 
-> Base URL: `https://212-43-156-33.nip.io/api/v1` (production) | `http://localhost:8080/api/v1` (local)  
+> Base URL: `https://194-150-220-106.nip.io/api/v1` (production) | `http://localhost:8080/api/v1` (local)
+>
 > Дата: 2026-08-03 | Версия: v1
 
 ---

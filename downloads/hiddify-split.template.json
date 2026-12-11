@@ -55,14 +55,14 @@
         "tag": "geoip-ru",
         "type": "remote",
         "format": "binary",
-        "url": "https://212-43-156-33.nip.io/downloads/rules/geoip-ru.srs",
+        "url": "https://RULE_MIRROR_HOST/downloads/rules/geoip-ru.srs",
         "download_detour": "direct"
       },
       {
         "tag": "geosite-ru",
         "type": "remote",
         "format": "binary",
-        "url": "https://212-43-156-33.nip.io/downloads/rules/geosite-category-ru.srs",
+        "url": "https://RULE_MIRROR_HOST/downloads/rules/geosite-category-ru.srs",
         "download_detour": "direct"
       }
     ],

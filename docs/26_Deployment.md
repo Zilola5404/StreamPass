@@ -30,7 +30,7 @@ curl http://localhost:8080/health
 # Expected: {"status":"ok"}
 
 # 5. Verify via Caddy (if domain configured)
-curl https://212-43-156-33.nip.io/health
+curl https://194-150-220-106.nip.io/health
 ```
 
 ### Services Started
@@ -47,7 +47,7 @@ curl https://212-43-156-33.nip.io/health
 | grafana | 3000 | local-only (127.0.0.1) |
 | node-exporter | 9100 | internal |
 
-**Prod:** `https://212-43-156-33.nip.io` · Admin: `https://212-43-156-33.nip.io/admin/`
+**Prod:** `https://194-150-220-106.nip.io` · Admin: `https://194-150-220-106.nip.io/admin/`
 
 ---
 
@@ -76,7 +76,7 @@ cd client
 flutter build apk --release
 # Output: build/app/outputs/flutter-apk/app-release.apk
 # Current ship: StreamPass-v0.1.1+34-signed-arm64.apk (routing-policy-v1)
-# OTA: https://212-43-156-33.nip.io/downloads/StreamPass.apk
+# OTA: https://194-150-220-106.nip.io/downloads/StreamPass.apk
 # Policy: docs/07.4_RoutingPolicy.md
 ```
 

@@ -7,7 +7,7 @@
 #   .\scripts\VerifyClientConnectivity.ps1 -SkipRelayHandshake
 
 param(
-    [string]$ApiBase = "https://212-43-156-33.nip.io/api/v1",
+    [string]$ApiBase = "https://194-150-220-106.nip.io/api/v1",
     [string]$Email = "",
     [string]$Password = "",
     [switch]$SkipRelayHandshake

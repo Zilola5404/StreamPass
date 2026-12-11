@@ -4,7 +4,7 @@
 #   .\scripts\PullDiagLogs.ps1
 #   .\scripts\PullDiagLogs.ps1 -UserId '<uuid>' -Limit 200 -OutFile .\diag.json
 param(
-    [string]$BaseUrl = "https://212-43-156-33.nip.io",
+    [string]$BaseUrl = "https://194-150-220-106.nip.io",
     [string]$AdminKey = $env:ADMIN_API_KEY,
     [string]$UserId = "",
     [int]$Limit = 100,

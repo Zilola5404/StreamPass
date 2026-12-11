@@ -2,11 +2,11 @@
 # Publish StreamPass client config (min version, auto-update fields).
 # Usage:
 #   ADMIN_API_KEY=... bash scripts/publish-client-config.sh
-#   API_BASE=https://212-43-156-33.nip.io/api/v1 MIN_SUPPORTED=0.1.0 LATEST=0.1.1 bash scripts/publish-client-config.sh
+#   API_BASE=https://194-150-220-106.nip.io/api/v1 MIN_SUPPORTED=0.1.0 LATEST=0.1.1 bash scripts/publish-client-config.sh
 
 set -euo pipefail
 
-API_BASE="${API_BASE:-https://212-43-156-33.nip.io/api/v1}"
+API_BASE="${API_BASE:-https://194-150-220-106.nip.io/api/v1}"
 ADMIN_API_KEY="${ADMIN_API_KEY:?Set ADMIN_API_KEY}"
 MIN_SUPPORTED="${MIN_SUPPORTED:-0.1.0}"
 LATEST="${LATEST:-0.1.1}"

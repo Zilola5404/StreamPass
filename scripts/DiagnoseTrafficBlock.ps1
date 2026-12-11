@@ -12,7 +12,8 @@ param(
     [switch]$WithUnit,
     [switch]$AllowNoVpn,
     [int]$ProbeWaitSeconds = 15,
-    [string]$BaseUrl = "https://212-43-156-33.nip.io",
+    [string]$BaseUrl = "https://194-150-220-106.nip.io",
+    [string]$RelayHost = "194.150.220.106",
     [string]$ReportPath = ""
 )
 
@@ -108,7 +109,6 @@ try {
     Add-Finding -Layer "backend" -Check "health" -Status "FAIL" -Detail $_.Exception.Message -IsBlocker
 }
 
-$relayHost = "212.43.156.33"
 foreach ($port in @(443, 8443, 24443)) {
     try {
         $tcp = New-Object System.Net.Sockets.TcpClient

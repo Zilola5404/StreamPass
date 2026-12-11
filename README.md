@@ -4,7 +4,7 @@
 
 | | |
 |---|---|
-| **API (prod)** | `https://212-43-156-33.nip.io/api/v1` |
+| **API (prod)** | `https://194-150-220-106.nip.io/api/v1` |
 | **Клиент** | Flutter Android (`client/`), go_core → `streampasscore.aar` |
 | **Backend** | Go 1.22 Clean Architecture (`backend/`) |
 | **Статус** | Android MVP (код) готов — см. `docs/04_Backlog.md` / `docs/03_CurrentState.md` |

@@ -3,7 +3,8 @@
 
 param(
     [ValidateSet("Backend", "Client", "All", "Load")]
-    [string]$Target = "All"
+    [string]$Target = "All",
+    [string]$LoadBaseUrl = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -32,9 +33,10 @@ function Test-Client {
 }
 
 function Test-Load {
+    if (-not $LoadBaseUrl) { throw "Укажите адрес тестового API в -LoadBaseUrl" }
     Write-Host "=== Load Test (BL-032, short) ===" -ForegroundColor Cyan
     Push-Location $Root
-    go run ./scripts/loadtest -base https://212-43-156-33.nip.io -duration 5s -rps 15
+    go run ./scripts/loadtest -base $LoadBaseUrl -duration 5s -rps 15
     if ($LASTEXITCODE -ne 0) { throw "loadtest failed" }
     Write-Host "Load test: OK" -ForegroundColor Green
     Pop-Location

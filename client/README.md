@@ -31,4 +31,4 @@ flutter build apk --release --target-platform android-arm64
 
 Home (connect), servers, subscription, settings / exclusions, diagnostics, statistics.
 
-API base задаётся в приложении (prod: `https://212-43-156-33.nip.io/api/v1`).
+API base задаётся в приложении (prod: `https://194-150-220-106.nip.io/api/v1`).
