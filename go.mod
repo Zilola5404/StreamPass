@@ -14,6 +14,7 @@ replace golang.org/x/sys => ./vendor-src/sys
 require (
 	github.com/lib/pq v1.10.9
 	github.com/testcontainers/testcontainers-go v0.35.0
+	gopkg.in/yaml.v3 v3.0.1
 )
 
 require (
@@ -62,7 +63,6 @@ require (
 	go.opentelemetry.io/otel v1.24.0 // indirect
 	go.opentelemetry.io/otel/metric v1.24.0 // indirect
 	go.opentelemetry.io/otel/trace v1.24.0 // indirect
-	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
 replace github.com/lib/pq => ./vendor-src/pq

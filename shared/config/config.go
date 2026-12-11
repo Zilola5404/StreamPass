@@ -8,7 +8,10 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
+
+	"gopkg.in/yaml.v3"
 
 	apperrors "streampass/shared/errors"
 )
@@ -30,7 +33,7 @@ func NewFileLoader(path string) *FileLoader {
 // A thin wrapper rather than reflection-based struct binding — simplest
 // option that still gives callers safe, explicit access (KISS).
 type Config struct {
-	root yamlNode
+	root map[string]any
 }
 
 // Load reads the file, resolves placeholders and returns a Config.
@@ -39,9 +42,42 @@ func (l *FileLoader) Load() (*Config, error) {
 	if err != nil {
 		return nil, apperrors.Wrap(apperrors.CodeNotFound, "config file not found: "+l.path, err)
 	}
-	resolved := resolvePlaceholders(string(raw))
-	root := parseYAML(resolved)
+	root := make(map[string]any)
+	if err := yaml.Unmarshal(raw, &root); err != nil {
+		// Parser errors can contain literal configuration values.
+		return nil, apperrors.New(apperrors.CodeInvalidInput, "invalid YAML configuration: "+l.path)
+	}
+	resolveConfigValues(root)
 	return &Config{root: root}, nil
+}
+
+func resolveConfigValues(mapping map[string]any) {
+	for key, value := range mapping {
+		switch typed := value.(type) {
+		case map[string]any:
+			resolveConfigValues(typed)
+		case string:
+			// Environment values replace scalar content, never YAML syntax.
+			mapping[key] = resolvePlaceholders(typed)
+		case nil:
+			mapping[key] = ""
+		}
+	}
+}
+
+func (c *Config) get(path string) (any, bool) {
+	var value any = c.root
+	for _, key := range strings.Split(path, ".") {
+		mapping, ok := value.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		value, ok = mapping[key]
+		if !ok {
+			return nil, false
+		}
+	}
+	return value, true
 }
 
 func resolvePlaceholders(content string) string {
@@ -56,7 +92,7 @@ func resolvePlaceholders(content string) string {
 
 // String returns a string value at a dotted path (e.g. "database.host").
 func (c *Config) String(path string) (string, error) {
-	v, ok := c.root.get(path)
+	v, ok := c.get(path)
 	if !ok {
 		return "", apperrors.New(apperrors.CodeNotFound, "config key not found: "+path)
 	}
@@ -78,7 +114,7 @@ func (c *Config) StringOr(path, def string) string {
 
 // Int returns an int value at a dotted path.
 func (c *Config) Int(path string) (int, error) {
-	v, ok := c.root.get(path)
+	v, ok := c.get(path)
 	if !ok {
 		return 0, apperrors.New(apperrors.CodeNotFound, "config key not found: "+path)
 	}
@@ -129,15 +165,18 @@ func (c *Config) DurationOr(path string, def time.Duration) time.Duration {
 
 // Bool returns a bool value at a dotted path.
 func (c *Config) Bool(path string) (bool, error) {
-	v, ok := c.root.get(path)
+	v, ok := c.get(path)
 	if !ok {
 		return false, apperrors.New(apperrors.CodeNotFound, "config key not found: "+path)
 	}
 	b, ok := v.(bool)
-	if !ok {
-		return false, apperrors.New(apperrors.CodeInvalidInput, "config key is not a bool: "+path)
+	if ok {
+		return b, nil
 	}
-	return b, nil
+	if s, ok := v.(string); ok && (s == "true" || s == "false") {
+		return s == "true", nil
+	}
+	return false, apperrors.New(apperrors.CodeInvalidInput, "config key is not a bool: "+path)
 }
 
 // BoolOr returns a bool value or a fallback default.

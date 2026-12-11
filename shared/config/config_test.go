@@ -97,3 +97,27 @@ func TestFileLoader_UnresolvedEnvVarResolvesToEmptyString(t *testing.T) {
 		t.Errorf("unresolved placeholder = %q, want empty string (never the literal placeholder text)", v)
 	}
 }
+
+func TestFileLoader_KeepsEnvironmentValueInsideScalar(t *testing.T) {
+	value := "example#part: value\nserver: changed"
+	t.Setenv("SP_TEST_SCALAR", value)
+	path := writeTempConfig(t, "value: ${SP_TEST_SCALAR}\nserver: unchanged\n")
+	cfg, err := NewFileLoader(path).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SP_TEST_SCALAR", "changed after load")
+	if got := cfg.StringOr("value", ""); got != value {
+		t.Errorf("value = %q, want %q", got, value)
+	}
+	if got := cfg.StringOr("server", ""); got != "unchanged" {
+		t.Errorf("server = %q, want unchanged", got)
+	}
+}
+
+func TestFileLoader_RejectsDuplicateKeys(t *testing.T) {
+	path := writeTempConfig(t, "server: one\nserver: two\n")
+	if _, err := NewFileLoader(path).Load(); err == nil {
+		t.Fatal("expected an error for duplicate keys")
+	}
+}
