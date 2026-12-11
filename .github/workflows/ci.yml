@@ -134,7 +134,10 @@ jobs:
         with:
           channel: stable
           flutter-version: '3.44.7'
-      - run: sdkmanager 'platforms;android-36' 'ndk;28.2.13676358'
+      - uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: '12266719'
+          packages: 'platform-tools platforms;android-36 ndk;28.2.13676358'
       - working-directory: client
         run: flutter build apk --debug --target-platform android-arm64
       - uses: actions/upload-artifact@v4
