@@ -8,9 +8,9 @@
 
 | Component | Backup | Status |
 |-----------|--------|--------|
-| PostgreSQL | Daily cron + gzip dumps | ✅ Automated (BL-033) |
-| PostgreSQL off-site | Encrypted copy to a separate server | Configure `OFFSITE_SSH` |
-| Redis | Compose config enables AOF on a persistent volume | Verify and migrate the live instance during deployment |
+| PostgreSQL | Daily gzip dumps via systemd | Active on the VPS at 03:00 UTC |
+| PostgreSQL off-site | Encrypted copy to a separate server | SSH transfer and restore verified on a test fixture. Production destination pending |
+| Redis | AOF on a persistent volume | Active on the VPS |
 | Caddy certs | Docker volume `caddy_data` | Auto-renewed by Caddy |
 | Code | Git repository | ✅ Remote on origin/main |
 | .env secrets | Manual | ⚠️ Not in git (by design) |
@@ -20,6 +20,8 @@
 ## PostgreSQL Backup
 
 ### Production (Linux VPS)
+
+The current deployment uses `streampass-postgres-backup.timer` from `infrastructure/systemd/`. It writes to `/var/backups/streampass/postgres`, retains local snapshots for 30 days and starts at 03:00 UTC. To run it on demand, use `systemctl start streampass-postgres-backup.service`. Check the service result with `journalctl -u streampass-postgres-backup.service`. Use the cron examples below for installations without the systemd timer.
 
 ```bash
 # One-shot
@@ -46,6 +48,7 @@ bash scripts/install-offsite-backup-cron.sh
 # One-shot: encrypt → local mirror + scp to OFFSITE_SSH
 BACKUP_ENCRYPT_KEY=... OFFSITE_DIR=/var/backups/streampass-offsite \
   OFFSITE_SSH=backup@backup.example.org:/var/backups/streampass \
+  BACKUP_DIR=/var/backups/streampass/postgres \
   bash scripts/backup-offsite.sh
 
 # From operator PC (third copy):
@@ -53,9 +56,9 @@ BACKUP_ENCRYPT_KEY=... OFFSITE_DIR=/var/backups/streampass-offsite \
 .\scripts\VerifyOffsiteBackup.ps1 -SecondaryHost backup.example.org
 ```
 
-On the primary `194.150.220.106`, set `OFFSITE_SSH` in the private `.env` and add the secondary server's verified SSH host key to `known_hosts`. The backup is published on the secondary only after checksum validation. Failures are also reported under `streampass-backup` in the system journal.
+On the primary `194.150.220.106`, set `OFFSITE_SSH` and `BACKUP_ENCRYPT_KEY` in a private environment file once a separate destination is approved. `OFFSITE_SSH_KEY` selects the dedicated SSH identity. `OFFSITE_KNOWN_HOSTS` can point to a file containing the secondary server's verified host key. The backup is published on the secondary only after checksum validation. Failures are also reported under `streampass-backup` in the system journal.
 
-- Primary `194.150.220.106`: proposed dump at 03:00, encrypted copy at 03:15
+- Primary `194.150.220.106`: active dump at 03:00 UTC. Configure the upload after the daily snapshot once the destination is available.
 - Secondary server: `/var/backups/streampass/*.sql.gz.enc`
 - Operator PC: `backups/offsite/` (gitignored)
 

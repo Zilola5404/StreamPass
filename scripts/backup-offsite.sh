@@ -61,11 +61,19 @@ fi
 if [[ -n "$OFFSITE_SSH" ]]; then
   remote_host="${OFFSITE_SSH%%:*}"
   remote_path="${OFFSITE_SSH#*:}"
-  if [[ ! "$remote_host" =~ ^[a-zA-Z0-9][a-zA-Z0-9_@.-]*$ || ! "$remote_path" =~ ^/[a-zA-Z0-9_./-]+$ ]]; then
-    log "ERROR: OFFSITE_SSH must be user@host:/absolute/path"
+  if [[ ! "$remote_host" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*@[a-zA-Z0-9][a-zA-Z0-9.-]*$ ||
+        ! "$remote_path" =~ ^/[a-zA-Z0-9_./-]+$ ||
+        "$remote_path/" =~ /\.\.?/ ]]; then
+    log "ERROR: OFFSITE_SSH must be user@host:/absolute/path without relative components"
     exit 1
   fi
   ssh_options=(-o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=10)
+  if [[ -n "${OFFSITE_SSH_KEY:-}" ]]; then
+    ssh_options+=(-o IdentitiesOnly=yes -i "$OFFSITE_SSH_KEY")
+  fi
+  if [[ -n "${OFFSITE_KNOWN_HOSTS:-}" ]]; then
+    ssh_options+=(-o "UserKnownHostsFile=$OFFSITE_KNOWN_HOSTS")
+  fi
   name="streampass_${ts}.sql.gz.enc"
   upload="${name}.$(basename "$enc").part"
   checksum="$(sha256sum "$enc")"

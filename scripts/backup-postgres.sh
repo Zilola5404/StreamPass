@@ -8,6 +8,7 @@
 # via the running postgres container (no password on the CLI).
 
 set -euo pipefail
+umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BACKUP_DIR="${BACKUP_DIR:-$ROOT/backups}"
@@ -18,10 +19,15 @@ DB_NAME="${DB_NAME:-streampass}"
 CONTAINER="${POSTGRES_CONTAINER:-}"
 
 mkdir -p "$BACKUP_DIR"
+exec 9>"$BACKUP_DIR/.postgres-backup.lock"
+flock -n 9 || { echo "Another PostgreSQL backup is running" >&2; exit 1; }
 
 timestamp="$(date -u +%Y%m%d_%H%M%S)"
 outfile="$BACKUP_DIR/streampass_${timestamp}.sql.gz"
 logfile="$BACKUP_DIR/backup.log"
+tmpfile=""
+cleanup() { if [[ -n "$tmpfile" ]]; then rm -f -- "$tmpfile"; fi; }
+trap cleanup EXIT
 
 log() {
   local msg="[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $*"
@@ -56,28 +62,18 @@ if [[ -z "$cid" ]]; then
 fi
 
 log "Starting backup → $outfile (container=$cid)"
-if ! docker exec -i "$cid" pg_dump -U "$DB_USER" -d "$DB_NAME" --no-owner --no-acl | gzip -c >"$outfile.tmp"; then
-  rm -f "$outfile.tmp"
+tmpfile="$(mktemp "$BACKUP_DIR/.postgres-backup.XXXXXXXX")"
+if ! docker exec -i "$cid" pg_dump -U "$DB_USER" -d "$DB_NAME" --no-owner --no-acl | gzip -c >"$tmpfile"; then
   log "ERROR: pg_dump failed"
   exit 1
 fi
-mv "$outfile.tmp" "$outfile"
-
+if ! gzip -dc "$tmpfile" | awk 'NR <= 5 && /^(--|SET |CREATE |PostgreSQL)/ { sql=1 } END { exit !sql }'; then
+  log "ERROR: compressed PostgreSQL dump failed validation"
+  exit 1
+fi
+mv "$tmpfile" "$outfile"
+tmpfile=""
 size_kb="$(du -k "$outfile" | awk '{print $1}')"
-if [[ "$size_kb" -lt 1 ]]; then
-  log "ERROR: backup file empty"
-  rm -f "$outfile"
-  exit 1
-fi
-
-# Integrity: gzip must be valid and dump must look like SQL
-if ! gzip -t "$outfile"; then
-  log "ERROR: gzip integrity check failed"
-  exit 1
-fi
-if ! gzip -dc "$outfile" | head -n 5 | grep -qE '^(--|SET |CREATE |PostgreSQL)'; then
-  log "WARN: dump header did not match expected SQL markers"
-fi
 
 log "OK: $outfile (${size_kb} KB)"
 

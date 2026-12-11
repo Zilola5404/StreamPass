@@ -1,0 +1,15 @@
+[Unit]
+Description=StreamPass PostgreSQL snapshot
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/streampass-api
+Environment=POSTGRES_CONTAINER=streampass-api-postgres-1
+Environment=BACKUP_DIR=/var/backups/streampass/postgres
+Environment=RETENTION_DAYS=30
+UMask=0077
+TimeoutStartSec=15min
+ExecStartPre=/usr/bin/install -d -m 0700 /var/backups/streampass/postgres
+ExecStart=/bin/bash /opt/streampass-api/scripts/backup-postgres.sh
