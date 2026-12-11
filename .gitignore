@@ -14,6 +14,8 @@ node_modules/
 # Логи
 *.log
 logs/
+client/build_log.txt
+infrastructure/hysteria-test/certs/*.pem
 
 # Базы данных
 *.db
