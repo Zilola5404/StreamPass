@@ -133,6 +133,21 @@ jobs:
               with urlopen(request, timeout=12) as response:
                   result = json.load(response)
           except HTTPError as err:
+              try:
+                  reason = json.loads(err.read(4096)).get("description", "").lower()
+              except (OSError, ValueError, AttributeError, TypeError):
+                  reason = ""
+              for detail, guidance in (
+                  ("bot was blocked", "The recipient blocked the bot."),
+                  ("bot can't initiate conversation", "The recipient has not started a chat with this bot."),
+                  ("bot is not a member", "The bot is not a member of the configured chat."),
+                  ("bot was kicked", "The bot was removed from the configured chat."),
+                  ("not enough rights", "The bot cannot send messages to the configured chat."),
+                  ("chat not found", "The chat ID is incorrect or the bot cannot access that chat."),
+                  ("user is deactivated", "The configured recipient is inactive."),
+              ):
+                  if detail in reason:
+                      sys.exit(f"Telegram rejected the alert (HTTP {err.code}). {guidance}")
               sys.exit(f"Telegram rejected the alert (HTTP {err.code}).")
           except (URLError, TimeoutError, OSError, ValueError):
               sys.exit("Telegram alert delivery could not be confirmed.")
