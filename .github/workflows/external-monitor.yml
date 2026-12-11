@@ -36,6 +36,7 @@ jobs:
         working-directory: client/go_core
         run: go build -o "$RUNNER_TEMP/relay-probe" ./cmd/relay-probe
       - name: Check API and Hysteria relay
+        id: checks
         env:
           SIMULATE_OUTAGE: ${{ inputs.simulate_outage }}
           RELAY_AUTH: ${{ secrets.STREAMPASS_MONITOR_RELAY_AUTH }}
@@ -75,19 +76,67 @@ jobs:
               timeout 15 "$RUNNER_TEMP/relay-probe"
           }
 
-          failed=0
+          failed=()
           if retry check_api; then
             echo 'API HTTPS health check passed.'
           else
             echo '::error title=StreamPass API::HTTPS health check failed three times.'
-            failed=1
+            failed+=(API)
           fi
           if [[ -z "$RELAY_AUTH" ]]; then
-            echo '::warning title=Relay monitor pending::STREAMPASS_MONITOR_RELAY_AUTH is missing.'
+            echo '::error title=Relay monitor configuration::STREAMPASS_MONITOR_RELAY_AUTH is missing.'
+            failed+=('настройка relay')
           elif retry check_relay; then
             echo 'Relay TLS, personal authentication and HTTPS egress passed.'
           else
             echo '::error title=StreamPass relay::Hysteria or HTTPS egress failed three times.'
-            failed=1
+            failed+=(relay)
           fi
-          exit "$failed"
+          if (( ${#failed[@]} > 0 )); then
+            (IFS=,; printf 'components=%s\n' "${failed[*]}") >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+      - name: Send Telegram alert
+        if: failure() && steps.checks.outcome == 'failure'
+        env:
+          TELEGRAM_ALERT_TOKEN: ${{ secrets.STREAMPASS_ALERT_TELEGRAM_TOKEN }}
+          TELEGRAM_ALERT_CHAT_ID: ${{ secrets.STREAMPASS_ALERT_TELEGRAM_CHAT_ID }}
+          FAILED_COMPONENTS: ${{ steps.checks.outputs.components }}
+          SIMULATE_OUTAGE: ${{ inputs.simulate_outage }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          from urllib.error import HTTPError, URLError
+          from urllib.request import Request, urlopen
+
+          token = os.environ.get("TELEGRAM_ALERT_TOKEN", "").strip()
+          chat = os.environ.get("TELEGRAM_ALERT_CHAT_ID", "").strip()
+          if not re.fullmatch(r"[0-9]+:[A-Za-z0-9_-]+", token) or not re.fullmatch(r"-?[0-9]+", chat):
+              sys.exit("Configure the Telegram bot token and numeric chat ID in Actions secrets.")
+
+          components = ", ".join(os.environ.get("FAILED_COMPONENTS", "").split(",")).strip()
+          heading = ("StreamPass — тестовое оповещение"
+                     if os.environ.get("SIMULATE_OUTAGE") == "true"
+                     else "StreamPass — сбой внешней проверки")
+          run = f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'
+          payload = {"chat_id": int(chat), "text": f"{heading}\nПроверки с ошибкой — {components}\n{run}"}
+          request = Request(
+              f"https://api.telegram.org/bot{token}/sendMessage",
+              data=json.dumps(payload).encode(),
+              headers={"Content-Type": "application/json"},
+          )
+          try:
+              with urlopen(request, timeout=12) as response:
+                  result = json.load(response)
+          except HTTPError as err:
+              sys.exit(f"Telegram rejected the alert (HTTP {err.code}).")
+          except (URLError, TimeoutError, OSError, ValueError):
+              sys.exit("Telegram alert delivery could not be confirmed.")
+          if result.get("ok") is not True or not isinstance(result.get("result", {}).get("message_id"), int):
+              sys.exit("Telegram did not acknowledge the alert.")
+          print("Telegram accepted the alert.")
+          PY
