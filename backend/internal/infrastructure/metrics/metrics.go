@@ -27,54 +27,13 @@ func New() *Collector {
 	return &Collector{started: time.Now().UTC()}
 }
 
-func (c *Collector) ObserveHTTP(method, path string, status int, d time.Duration) {
-	path = normalizePath(path)
+func (c *Collector) observeHTTP(method, path string, status int, d time.Duration) {
 	statusKey := method + "|" + path + "|" + strconv.Itoa(status)
 	incMap(&c.httpTotal, statusKey)
 
 	latencyKey := method + "|" + path
 	addMap(&c.httpSeconds, latencyKey, uint64(d.Milliseconds()))
 	incMap(&c.httpCount, latencyKey)
-}
-
-func normalizePath(path string) string {
-	if path == "" {
-		return "/"
-	}
-	// Avoid high-cardinality path labels from IDs.
-	parts := strings.Split(path, "/")
-	for i, p := range parts {
-		if p == "" {
-			continue
-		}
-		if looksLikeID(p) {
-			parts[i] = ":id"
-		}
-	}
-	out := strings.Join(parts, "/")
-	if !strings.HasPrefix(out, "/") {
-		out = "/" + out
-	}
-	return out
-}
-
-func looksLikeID(s string) bool {
-	if strings.HasPrefix(s, "usr_") || strings.HasPrefix(s, "rel_") {
-		return true
-	}
-	if len(s) >= 16 {
-		hexish := true
-		for _, r := range s {
-			if (r < '0' || r > '9') && (r < 'a' || r > 'f') && (r < 'A' || r > 'F') && r != '-' {
-				hexish = false
-				break
-			}
-		}
-		if hexish {
-			return true
-		}
-	}
-	return false
 }
 
 func incMap(m *sync.Map, key string) {
@@ -151,15 +110,33 @@ func (c *Collector) WritePrometheus(w http.ResponseWriter) {
 
 // Middleware records HTTP metrics around the handler chain.
 func Middleware(next http.Handler) http.Handler {
+	return Default.wrap(next)
+}
+
+func (c *Collector) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/metrics" || strings.HasSuffix(r.URL.Path, "/metrics") {
+		if r.URL.Path == "/metrics" || r.URL.Path == "/api/v1/metrics" {
 			next.ServeHTTP(w, r)
 			return
 		}
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rec, r)
-		Default.ObserveHTTP(r.Method, r.URL.Path, rec.status, time.Since(start))
+		pattern := r.Pattern
+		if _, path, ok := strings.Cut(pattern, " "); ok {
+			pattern = path
+		}
+		if pattern == "" {
+			pattern = "other"
+		}
+		method := r.Method
+		switch method {
+		case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+			http.MethodDelete, http.MethodOptions, http.MethodConnect, http.MethodTrace:
+		default:
+			method = "other"
+		}
+		c.observeHTTP(method, pattern, rec.status, time.Since(start))
 	})
 }
 
