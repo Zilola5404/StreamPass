@@ -28,7 +28,8 @@ obj/
 build/
 dist/
 
-# Go core build artifacts (AAR хранится в android/app/libs/)
+# Go core build artifacts
+client/android/app/libs/streampasscore.aar
 client/go_core/streampasscore.aar
 client/go_core/streampasscore-sources.jar
 

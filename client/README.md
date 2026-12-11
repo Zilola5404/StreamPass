@@ -13,12 +13,7 @@ flutter build apk --release --target-platform android-arm64
 
 ## Go core (AAR)
 
-```bash
-# JAVA_HOME = Android Studio JBR
-cd go_core
-gomobile bind -target=android -androidapi=21 -o streampasscore.aar ./mobile
-cp streampasscore.aar ../android/app/libs/
-```
+При сборке APK Gradle собирает Go-ядро из исходников с Go из `go_core/go.mod` и Android NDK `28.2.13676358`. Нужны Go в `PATH`, JDK 17 или совместимая версия и установленный NDK. AAR находится в `build/app/generated/streampass-core/`. GitHub Actions сохраняет его в артефактах сборки.
 
 См. также `go_core/README.md`.
 

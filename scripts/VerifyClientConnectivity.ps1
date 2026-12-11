@@ -107,7 +107,7 @@ try {
 }
 
 # 5. AAR
-$aar = Join-Path $Root "client\android\app\libs\streampasscore.aar"
+$aar = Join-Path $Root "client\build\app\generated\streampass-core\streampasscore.aar"
 if (Test-Path $aar) {
     $mb = [math]::Round((Get-Item $aar).Length / 1MB, 1)
     Step-Pass "streampasscore.aar ($mb MB)"

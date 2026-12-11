@@ -31,7 +31,7 @@ if (-not $RelayURI) {
 Write-Host "=== BL-003 Verification ===" -ForegroundColor Cyan
 
 # 1. AAR present + Go core class
-$AarPath = Join-Path $Root "client\android\app\libs\streampasscore.aar"
+$AarPath = Join-Path $Root "client\build\app\generated\streampass-core\streampasscore.aar"
 if (Test-Path $AarPath) {
     $sizeMB = [math]::Round((Get-Item $AarPath).Length / 1MB, 1)
     Step-Pass "streampasscore.aar exists ($sizeMB MB)"

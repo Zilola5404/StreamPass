@@ -44,28 +44,7 @@ func StopTunnel() {
 
 ## 2. Сборка AAR
 
-```bash
-# Требуется JDK (javac) в PATH — например Android Studio JBR:
-# export JAVA_HOME="/path/to/Android Studio/jbr"
-
-go install golang.org/x/mobile/cmd/gomobile@latest
-go install golang.org/x/mobile/cmd/gobind@latest
-gomobile init
-cd client/go_core
-go get -tool golang.org/x/mobile/cmd/gobind
-gomobile bind -target=android -androidapi=21 -o streampasscore.aar ./mobile
-cp streampasscore.aar ../android/app/libs/
-```
-
-Полученный `streampasscore.aar` кладётся в
-`android/app/libs/streampasscore.aar` и подключается в
-`android/app/build.gradle`:
-
-```gradle
-dependencies {
-    implementation files('libs/streampasscore.aar')
-}
-```
+`flutter build apk` запускает Gradle-задачу `:app:compileStreamPassGoCore`. Она собирает инструменты из закреплённого исходного кода `x/mobile` и включает AAR из `client/build/app/generated/streampass-core/` в APK. На Windows отдельную задачу можно запустить из `client/android` командой `gradlew.bat :app:compileStreamPassGoCore`.
 
 ## 3. Что заменить в StreamPassVpnService.kt
 
