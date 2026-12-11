@@ -75,6 +75,8 @@ void main() {
     await tester.pump();
 
     expect(find.text('49 ₽ / день'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp(r'На день, .*49 ₽ / день')),
+        findsOneWidget);
     final pay = find.widgetWithText(ElevatedButton, 'Перейти к оплате');
     await tester.scrollUntilVisible(pay, 120);
     final button = tester.widget<ElevatedButton>(

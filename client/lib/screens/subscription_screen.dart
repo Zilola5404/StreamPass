@@ -838,7 +838,17 @@ class _PlanCard extends StatelessWidget {
         child: Material(
           color: Colors.transparent,
           child: Semantics(
+            label: [
+              title,
+              detail,
+              if (trailing != null) trailing!,
+              if (badge != null) badge!,
+            ].join(', '),
+            button: onTap != null,
+            enabled: onTap != null,
             selected: paidPlan ? selected : null,
+            onTap: onTap,
+            excludeSemantics: true,
             child: InkWell(
               borderRadius: radius,
               onTap: onTap,
