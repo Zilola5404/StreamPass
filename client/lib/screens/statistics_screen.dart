@@ -71,7 +71,9 @@ class StatisticsScreenState extends State<StatisticsScreen>
           _liveSession = ConnectionController.instance.liveSessionDuration;
         });
       }
-    } catch (_) {}
+    } catch (_) {
+      // Keep the last available statistics when a refresh fails.
+    }
   }
 
   void _onVpnStatus(VpnStatusUpdate update) {

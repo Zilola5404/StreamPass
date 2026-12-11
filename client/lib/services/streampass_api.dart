@@ -206,7 +206,9 @@ class StreamPassApi {
       if (error is Map<String, dynamic>) {
         message = error['message'] as String? ?? message;
       }
-    } catch (_) {}
+    } catch (_) {
+      // Keep the fallback message if decoding the response fails.
+    }
     return message;
   }
 }

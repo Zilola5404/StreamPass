@@ -184,7 +184,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     try {
       await VpnChannel.disconnect();
-    } catch (_) {}
+    } catch (_) {
+      // Logout still requires clearing the local session.
+    }
     await auth.logout();
     if (!mounted) return;
     navigateToLogin(context, auth, api);

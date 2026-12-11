@@ -45,7 +45,9 @@ class WindowsCoreClient {
     if (_socket != null) {
       try {
         _socket!.destroy();
-      } catch (_) {}
+      } catch (_) {
+        // Discard the stale socket even if it could not be closed.
+      }
       _socket = null;
     }
     _closed = false;
@@ -217,7 +219,9 @@ class WindowsCoreClient {
     _failPending(StateError('session reset'));
     try {
       await stopTunnel();
-    } catch (_) {}
+    } catch (_) {
+      // Proceed with the configured process cleanup below.
+    }
     if (!killCoreIfUnresponsive) return;
     try {
       await ping().timeout(const Duration(seconds: 2));
@@ -247,7 +251,9 @@ class WindowsCoreClient {
     lastStage = 'stop';
     try {
       await _rpc({'cmd': 'stop'}, timeout: const Duration(seconds: 4));
-    } catch (_) {}
+    } catch (_) {
+      // The core may have already exited before responding.
+    }
   }
 
   /// Issue #2: rehandshake Hysteria without tearing Wintun (sleep/wake, stall).
@@ -277,7 +283,9 @@ class WindowsCoreClient {
     _sub = null;
     try {
       _socket?.destroy();
-    } catch (_) {}
+    } catch (_) {
+      // Discard the socket before terminating the process below.
+    }
     _socket = null;
     final pid = _elevatedPid ?? _proc?.pid;
     _elevatedPid = null;
@@ -287,7 +295,9 @@ class WindowsCoreClient {
       try {
         await Process.run('taskkill', ['/F', '/PID', '$pid'])
             .timeout(const Duration(seconds: 3));
-      } catch (_) {}
+      } catch (_) {
+        // The process may have exited before taskkill finished.
+      }
       // Best-effort wait so the next spawn does not race a dying process.
       for (var i = 0; i < 10; i++) {
         final check = await Process.run(
@@ -317,10 +327,14 @@ class WindowsCoreClient {
           if (raw is Map<String, dynamic> && raw['port'] != null) {
             try {
               file.deleteSync();
-            } catch (_) {}
+            } catch (_) {
+              // The token was read and can still be returned.
+            }
             return raw;
           }
-        } catch (_) {}
+        } catch (_) {
+          // Retry if the file was being written by the core.
+        }
       }
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }

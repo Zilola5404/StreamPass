@@ -228,7 +228,9 @@ class WindowsTrafficEngine implements WindowsVpnAdapter {
     // Soft fail: reset tunnel session; keep elevated core to avoid UAC churn.
     try {
       await _core?.resetConnectionSession(killCoreIfUnresponsive: true);
-    } catch (_) {}
+    } catch (_) {
+      // The state check below can still discard a detached core.
+    }
     if (_core != null && !_core!.isAttached) {
       _core = null;
     }

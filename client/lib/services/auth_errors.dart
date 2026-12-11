@@ -50,7 +50,9 @@ class AuthErrorCodes {
       if (error is Map<String, dynamic>) {
         return (error['code'] as String?)?.toUpperCase();
       }
-    } catch (_) {}
+    } catch (_) {
+      // Some responses have no JSON error code.
+    }
     return null;
   }
 
@@ -61,7 +63,9 @@ class AuthErrorCodes {
       if (error is Map<String, dynamic>) {
         return error['message'] as String? ?? '';
       }
-    } catch (_) {}
+    } catch (_) {
+      // Some responses have no JSON error message.
+    }
     return '';
   }
 }

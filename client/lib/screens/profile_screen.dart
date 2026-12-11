@@ -114,7 +114,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (isCurrent) {
       try {
         await VpnChannel.disconnect();
-      } catch (_) {}
+      } catch (_) {
+        // Account deletion still requires clearing the local session.
+      }
       await widget.authService.clearSession();
       if (!mounted) return;
       navigateToLogin(context, widget.authService, widget.api);

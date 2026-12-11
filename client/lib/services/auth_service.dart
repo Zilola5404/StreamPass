@@ -407,7 +407,9 @@ class AuthService {
           message = body['message'] as String? ?? message;
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      // Keep the fallback message if decoding the response fails.
+    }
     return message;
   }
 
