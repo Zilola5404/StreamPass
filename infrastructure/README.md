@@ -21,6 +21,14 @@ Grafana requires `GRAFANA_ADMIN_PASSWORD` with at least 16 characters.
 
 Backend `/health` indicates liveness. Internal `/ready` returns 503 when PostgreSQL or Redis is unavailable. The Docker healthcheck and Prometheus readiness gauge use the same check. Alertmanager receives availability alerts and shows them locally. To deliver them to an operator, configure a receiver in `infrastructure/alertmanager/alertmanager.yml` on the deployment host and keep receiver credentials outside Git.
 
+## Внешняя проверка StreamPass
+
+GitHub Actions выполняет внешние HTTPS-пробы `/health` и `/api/v1/regions` каждые 15 минут. При наличии репозиторного секрета `STREAMPASS_MONITOR_RELAY_AUTH` отдельная проба проверяет TLS, персональную авторизацию Hysteria и выходной IP через HTTPS-запрос. Значение секрета должно принадлежать отдельной учётной записи мониторинга.
+
+Откройте workflow **StreamPass external monitor** и запустите его вручную с `simulate_outage`. Проверки направятся на недоступные локальные порты GitHub runner и завершатся ошибкой. Рабочие адреса и рабочие реквизиты в этом режиме не используются. Если доставка настроена через GitHub, письма и уведомления зависят от настроек Actions у владельца. Проверка прихода сообщения получателю завершает учение.
+
+Расписание GitHub Actions может задерживаться. Результаты проб показывают доступность из сети раннера в момент проверки.
+
 ## SSH tunnel example
 
 ```bash

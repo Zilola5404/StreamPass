@@ -1,0 +1,93 @@
+name: StreamPass external monitor
+run-name: ${{ inputs.simulate_outage && 'StreamPass external monitor (test outage)' || 'StreamPass external monitor' }}
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/external-monitor.yml'
+      - 'client/go_core/cmd/relay-probe/**'
+  workflow_dispatch:
+    inputs:
+      simulate_outage:
+        description: 'Check failure reporting using unreachable loopback targets'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: client/go_core/go.mod
+          cache-dependency-path: client/go_core/go.sum
+      - name: Build relay probe
+        working-directory: client/go_core
+        run: go build -o "$RUNNER_TEMP/relay-probe" ./cmd/relay-probe
+      - name: Check API and Hysteria relay
+        env:
+          SIMULATE_OUTAGE: ${{ inputs.simulate_outage }}
+          RELAY_AUTH: ${{ secrets.STREAMPASS_MONITOR_RELAY_AUTH }}
+        shell: bash
+        run: |
+          api_base='https://194-150-220-106.nip.io'
+          relay_uri='hysteria2://194.150.220.106:443/'
+          expected_ip='194.150.220.106'
+          if [[ "$SIMULATE_OUTAGE" == 'true' ]]; then
+            echo 'Exercise only: no production endpoints are used.'
+            api_base='https://127.0.0.1:1'
+            relay_uri='hysteria2://127.0.0.1:1/'
+            export RELAY_AUTH='simulation-only'
+          fi
+          export relay_uri expected_ip
+
+          retry() {
+            local attempt
+            for attempt in 1 2 3; do
+              if "$@"; then
+                return 0
+              fi
+              if [[ "$attempt" != 3 ]]; then
+                sleep 3
+              fi
+            done
+            return 1
+          }
+          check_api() {
+            curl --fail --silent --show-error --max-time 8 "$api_base/health" |
+              jq -e '.status == "ok"' >/dev/null &&
+            curl --fail --silent --show-error --max-time 8 "$api_base/api/v1/regions" |
+              jq -e 'type == "array"' >/dev/null
+          }
+          check_relay() {
+            jq -cn '{connection_config: env.relay_uri, auth: env.RELAY_AUTH, expected_egress_ip: env.expected_ip}' |
+              timeout 15 "$RUNNER_TEMP/relay-probe"
+          }
+
+          failed=0
+          if retry check_api; then
+            echo 'API HTTPS health check passed.'
+          else
+            echo '::error title=StreamPass API::HTTPS health check failed three times.'
+            failed=1
+          fi
+          if [[ -z "$RELAY_AUTH" ]]; then
+            echo '::warning title=Relay monitor pending::STREAMPASS_MONITOR_RELAY_AUTH is missing.'
+          elif retry check_relay; then
+            echo 'Relay TLS, personal authentication and HTTPS egress passed.'
+          else
+            echo '::error title=StreamPass relay::Hysteria or HTTPS egress failed three times.'
+            failed=1
+          fi
+          exit "$failed"
